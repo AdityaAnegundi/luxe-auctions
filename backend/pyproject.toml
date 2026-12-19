@@ -1,0 +1,20 @@
+[project]
+name = "luxe-auctions-backend"
+version = "0.1.0"
+description = "LuxeAuctions real-time luxury auction house API"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py39"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+ignore = ["E501"]

@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Environment
+.env
+.env.local
+
+# Uploads (keep curated seed assets)
+backend/static/images/uploads/*
+!backend/static/images/uploads/.gitkeep
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.venv/
+__pycache__/
+*.pyc
+.env
+backend/luxe_auctions.db
+backend/luxe_auctions.db-wal
+backend/luxe_auctions.db-shm
+frontend/node_modules/
+frontend/dist/

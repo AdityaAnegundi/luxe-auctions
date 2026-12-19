@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="Maison Lumiere 6.42ct emerald-cut diamond solitaire ring">
+  <defs>
+    <radialGradient id="studio" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#4A0E1C" stop-opacity="0.58"/>
+      <stop offset="48%" stop-color="#1A1719"/>
+      <stop offset="100%" stop-color="#0A0A0C"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="40%" r="36%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#C6A76E" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="platinum" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F1F4F8"/>
+      <stop offset="35%" stop-color="#B9C0CB"/>
+      <stop offset="65%" stop-color="#EAEEF5"/>
+      <stop offset="100%" stop-color="#69707B"/>
+    </linearGradient>
+    <linearGradient id="gemFace" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="28%" stop-color="#DBE8FA"/>
+      <stop offset="55%" stop-color="#F8FBFF"/>
+      <stop offset="82%" stop-color="#A6C0E4"/>
+      <stop offset="100%" stop-color="#EFF5FF"/>
+    </linearGradient>
+    <linearGradient id="plinth" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#221E21"/>
+      <stop offset="100%" stop-color="#0D0C0E"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="900" fill="url(#studio)"/>
+  <ellipse cx="600" cy="390" rx="430" ry="320" fill="url(#glow)"/>
+  <!-- Velvet Museum Plinth -->
+  <ellipse cx="600" cy="705" rx="340" ry="48" fill="#050507" opacity="0.8"/>
+  <rect x="290" y="690" width="620" height="110" rx="8" fill="url(#plinth)"/>
+  <ellipse cx="600" cy="690" rx="310" ry="38" fill="#2A2427" stroke="#C6A76E" stroke-opacity="0.45" stroke-width="2"/>
+  <ellipse cx="600" cy="645" rx="190" ry="22" fill="#060608" opacity="0.65"/>
+  <!-- Platinum Ring Band -->
+  <ellipse cx="600" cy="515" rx="160" ry="138" fill="none" stroke="url(#platinum)" stroke-width="34"/>
+  <ellipse cx="600" cy="515" rx="143" ry="121" fill="none" stroke="#18171B" stroke-opacity="0.42" stroke-width="3"/>
+  <!-- Tapered Baguette Shoulders -->
+  <polygon points="462,382 518,358 532,395 478,424" fill="url(#gemFace)" stroke="#8B96A8" stroke-width="1.5"/>
+  <polygon points="738,382 682,358 668,395 722,424" fill="url(#gemFace)" stroke="#8B96A8" stroke-width="1.5"/>
+  <!-- Prongs -->
+  <rect x="526" y="255" width="14" height="122" rx="6" fill="url(#platinum)"/>
+  <rect x="660" y="255" width="14" height="122" rx="6" fill="url(#platinum)"/>
+  <rect x="518" y="346" width="164" height="18" rx="6" fill="url(#platinum)"/>
+  <!-- Emerald-Cut Type IIa Diamond -->
+  <polygon points="552,190 648,190 688,230 688,338 648,378 552,378 512,338 512,230" fill="url(#gemFace)" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="2"/>
+  <polygon points="564,214 636,214 666,244 666,324 636,354 564,354 534,324 534,244" fill="none" stroke="#9EB8DA" stroke-width="1.5"/>
+  <polygon points="578,238 622,238 642,258 642,310 622,330 578,330 558,310 558,258" fill="#FFFFFF" fill-opacity="0.58" stroke="#D5E5FA" stroke-width="1.2"/>
+  <line x1="552" y1="190" x2="578" y2="238" stroke="#FFFFFF" stroke-width="1.2" opacity="0.8"/>
+  <line x1="648" y1="190" x2="622" y2="238" stroke="#FFFFFF" stroke-width="1.2" opacity="0.8"/>
+  <line x1="688" y1="338" x2="642" y2="310" stroke="#7E9BC4" stroke-width="1.2" opacity="0.7"/>
+  <line x1="512" y1="338" x2="558" y2="310" stroke="#7E9BC4" stroke-width="1.2" opacity="0.7"/>
+  <!-- Restrained Studio Sparkle -->
+  <g stroke="#FFF8EA" stroke-width="2" stroke-linecap="round" opacity="0.92">
+    <line x1="654" y1="226" x2="690" y2="226"/><line x1="672" y1="208" x2="672" y2="244"/>
+    <line x1="528" y1="252" x2="550" y2="252"/><line x1="539" y1="241" x2="539" y2="263"/>
+  </g>
+</svg>

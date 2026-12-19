@@ -1,0 +1,439 @@
+"""Pydantic v2 request and response schemas (Python 3.9+ compatible annotations)."""
+
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+# ── Auth ──────────────────────────────────────────────────────────────────────
+
+
+class UserPublic(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: str
+    full_name: str
+    paddle_handle: str
+    role: str
+    is_active: bool
+    is_demo: bool
+    created_at: datetime
+
+
+class MeResponse(UserPublic):
+    unread_notifications: int = 0
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=2, max_length=140)
+    role: str = Field(default="bidder")
+
+    @field_validator("role")
+    @classmethod
+    def validate_self_register_role(cls, value: str) -> str:
+        normalized = value.lower().strip()
+        if normalized not in ("bidder", "consignor"):
+            raise ValueError("Self-registration is restricted to 'bidder' or 'consignor' roles.")
+        return normalized
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: Optional[str] = None
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: Optional[str] = None
+    token_type: str = "bearer"
+    user: UserPublic
+
+
+class DemoAccountOut(BaseModel):
+    email: str
+    password: str
+    full_name: str
+    paddle_handle: str
+    role: str
+    label: str
+    description: str
+
+
+# ── Lots & 3D Vitrine Metadata ────────────────────────────────────────────────
+
+
+class LotImageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    url: str
+    alt_text: str
+    is_primary: bool
+    sort_order: int
+
+
+class LotImageInput(BaseModel):
+    url: str = Field(min_length=1, max_length=500)
+    alt_text: str = Field(default="", max_length=240)
+    is_primary: bool = False
+
+
+class ProvenanceEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    year_label: str
+    title: str
+    location: str
+    details: str
+    sort_order: int
+
+
+class ProvenanceEventInput(BaseModel):
+    year_label: str = Field(min_length=1, max_length=40)
+    title: str = Field(min_length=1, max_length=200)
+    location: str = Field(default="", max_length=140)
+    details: str = Field(default="", max_length=1000)
+
+
+class SpatialAnnotation(BaseModel):
+    id: str
+    label: str
+    detail: str
+    part: str = "body"
+    position: List[float] = Field(default_factory=lambda: [0.0, 0.5, 0.0])
+
+
+class BidOut(BaseModel):
+    id: str
+    lot_id: str
+    sequence_no: int
+    amount_cents: int
+    bidder_handle: str
+    status: str
+    is_auto: bool
+    triggered_soft_close: bool
+    is_mine: bool = False
+    created_at: datetime
+
+
+VALID_SALON_WINGS = (
+    "Horology Vault",
+    "Coachworks Pavilion",
+    "High Jewelry Salon",
+    "Fine Art Gallery",
+)
+
+
+class LotSummaryOut(BaseModel):
+    id: str
+    lot_number: str
+    title: str
+    subtitle: str
+    maker: str
+    year_label: str
+    category: str
+    status: str
+    condition_grade: str
+    estimate_low_cents: int
+    estimate_high_cents: int
+    starting_price_cents: int
+    current_price_cents: int
+    min_next_bid_cents: int
+    bid_count: int
+    reserve_status: str  # met | not_met | no_reserve
+    high_bidder_handle: Optional[str] = None
+    primary_image_url: Optional[str] = None
+    model_variant: str = "default"
+    model_url: Optional[str] = None
+    vault_region: str = "Europe"
+    vault_location: str = "Geneva Rue du Rhône Vault"
+    salon_wing: str = "Horology Vault"
+    map_x: float = 49.6
+    map_y: float = 22.2
+    floor_x: float = 24.0
+    floor_y: float = 24.0
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    extension_count: int = 0
+    is_featured: bool = False
+    is_watched: bool = False
+    you_are_leading: bool = False
+
+
+class LotDetailOut(LotSummaryOut):
+    description: str
+    authenticity_cert: str
+    inspector_name: str
+    condition_notes: str
+    consignor_handle: str
+    is_own_lot: bool = False
+    original_ends_at: Optional[datetime] = None
+    closed_at: Optional[datetime] = None
+    winner_handle: Optional[str] = None
+    you_won: bool = False
+    buyers_premium_bps: int = 2000
+    my_proxy_max_cents: Optional[int] = None
+    model_palette: Dict[str, Any] = Field(default_factory=dict)
+    annotations: List[SpatialAnnotation] = Field(default_factory=list)
+    images: List[LotImageOut] = Field(default_factory=list)
+    provenance_events: List[ProvenanceEventOut] = Field(default_factory=list)
+    recent_bids: List[BidOut] = Field(default_factory=list)
+    server_now: datetime
+
+
+class LotAdminOut(LotDetailOut):
+    reserve_price_cents: Optional[int] = None
+    consignor_email: Optional[str] = None
+    rejection_reason: Optional[str] = None
+
+
+class CatalogListResponse(BaseModel):
+    items: List[LotSummaryOut]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    server_now: datetime
+
+
+class BidListResponse(BaseModel):
+    items: List[BidOut]
+    total: int
+    server_now: datetime
+
+
+# ── Bidding ───────────────────────────────────────────────────────────────────
+
+
+class PlaceBidRequest(BaseModel):
+    amount_cents: int = Field(gt=0)
+    is_proxy: bool = False
+    client_request_id: Optional[str] = Field(default=None, max_length=80)
+
+
+class PlaceBidResponse(BaseModel):
+    outcome: str  # accepted | auto_accepted | outbid_by_proxy | proxy_updated
+    message: str
+    idempotent_replay: bool = False
+    bid: Optional[BidOut] = None
+    current_price_cents: int
+    min_next_bid_cents: int
+    high_bidder_handle: Optional[str] = None
+    you_are_leading: bool
+    bid_count: int
+    reserve_status: str
+    my_proxy_max_cents: Optional[int] = None
+    ends_at: Optional[datetime] = None
+    extended: bool = False
+    extension_count: int = 0
+    server_now: datetime
+
+
+class WatchlistToggleResponse(BaseModel):
+    lot_id: str
+    is_watched: bool
+
+
+# ── Dashboard, Invoices & Notifications ───────────────────────────────────────
+
+
+class BidderLotEntry(BaseModel):
+    lot: LotSummaryOut
+    my_highest_bid_cents: int
+    my_proxy_max_cents: Optional[int] = None
+    position: str  # winning | outbid | won | lost
+
+
+class NotificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    lot_id: Optional[str] = None
+    type: str
+    title: str
+    body: str
+    is_read: bool
+    created_at: datetime
+
+
+class EscrowInvoiceOut(BaseModel):
+    id: str
+    invoice_number: str
+    lot_id: str
+    lot_number: str
+    lot_title: str
+    lot_image_url: Optional[str] = None
+    hammer_price_cents: int
+    buyers_premium_cents: int
+    insurance_shipping_cents: int
+    total_cents: int
+    wire_reference: str
+    status: str
+    issued_at: datetime
+    paid_at: Optional[datetime] = None
+
+
+# ── Consignor & Admin ─────────────────────────────────────────────────────────
+
+
+class ConsignorLotCreate(BaseModel):
+    title: str = Field(min_length=3, max_length=200)
+    subtitle: str = Field(default="", max_length=240)
+    maker: str = Field(min_length=2, max_length=140)
+    year_label: str = Field(default="", max_length=40)
+    category: str
+    description: str = Field(min_length=10, max_length=4000)
+    condition_grade: str = Field(default="Excellent", max_length=64)
+    authenticity_cert: str = Field(default="", max_length=120)
+    inspector_name: str = Field(default="LuxeAuctions House Specialist", max_length=120)
+    condition_notes: str = Field(default="", max_length=2000)
+    estimate_low_cents: int = Field(gt=0)
+    estimate_high_cents: int = Field(gt=0)
+    starting_price_cents: int = Field(gt=0)
+    reserve_price_cents: Optional[int] = Field(default=None, gt=0)
+    model_variant: str = Field(default="default", max_length=64)
+    model_url: Optional[str] = Field(default=None, max_length=500)
+    vault_region: str = Field(default="Europe", min_length=2, max_length=64)
+    vault_location: str = Field(default="Geneva Rue du Rhône Vault", min_length=2, max_length=160)
+    salon_wing: Optional[str] = Field(default=None, max_length=64)
+    map_x: float = Field(default=49.6, ge=0.0, le=100.0)
+    map_y: float = Field(default=22.2, ge=0.0, le=100.0)
+    floor_x: float = Field(default=24.0, ge=0.0, le=100.0)
+    floor_y: float = Field(default=24.0, ge=0.0, le=100.0)
+    model_palette: Dict[str, Any] = Field(default_factory=dict)
+    annotations: List[SpatialAnnotation] = Field(default_factory=list)
+    images: List[LotImageInput] = Field(default_factory=list)
+    provenance_events: List[ProvenanceEventInput] = Field(default_factory=list)
+    submit_immediately: bool = True
+
+    @field_validator("salon_wing")
+    @classmethod
+    def validate_salon_wing(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if cleaned not in VALID_SALON_WINGS:
+            raise ValueError("Invalid salon_wing. Must be one of: {}.".format(", ".join(VALID_SALON_WINGS)))
+        return cleaned
+
+    @field_validator("category")
+    @classmethod
+    def validate_category(cls, value: str) -> str:
+        norm = value.lower().strip()
+        if norm not in ("watches", "cars", "art", "jewelry"):
+            raise ValueError("Category must be watches, cars, art, or jewelry.")
+        return norm
+
+
+class ConsignorLotUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=3, max_length=200)
+    subtitle: Optional[str] = Field(default=None, max_length=240)
+    description: Optional[str] = Field(default=None, min_length=10, max_length=4000)
+    condition_grade: Optional[str] = Field(default=None, max_length=64)
+    condition_notes: Optional[str] = Field(default=None, max_length=2000)
+    estimate_low_cents: Optional[int] = Field(default=None, gt=0)
+    estimate_high_cents: Optional[int] = Field(default=None, gt=0)
+    starting_price_cents: Optional[int] = Field(default=None, gt=0)
+    reserve_price_cents: Optional[int] = Field(default=None, gt=0)
+    vault_region: Optional[str] = Field(default=None, min_length=2, max_length=64)
+    vault_location: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    salon_wing: Optional[str] = Field(default=None, max_length=64)
+    map_x: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    map_y: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    floor_x: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    floor_y: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    submit_for_review: bool = False
+
+    @field_validator("salon_wing")
+    @classmethod
+    def validate_update_salon_wing(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if cleaned not in VALID_SALON_WINGS:
+            raise ValueError("Invalid salon_wing. Must be one of: {}.".format(", ".join(VALID_SALON_WINGS)))
+        return cleaned
+
+
+class AdminLotLocationUpdate(BaseModel):
+    vault_region: Optional[str] = Field(default=None, min_length=2, max_length=64)
+    vault_location: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    salon_wing: Optional[str] = Field(default=None, max_length=64)
+    map_x: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    map_y: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    floor_x: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    floor_y: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+
+    @field_validator("salon_wing")
+    @classmethod
+    def validate_admin_salon_wing(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if cleaned not in VALID_SALON_WINGS:
+            raise ValueError("Invalid salon_wing. Must be one of: {}.".format(", ".join(VALID_SALON_WINGS)))
+        return cleaned
+
+
+class ConsignorSummaryResponse(BaseModel):
+    lots: List[LotAdminOut]
+    total_lots: int
+    live_count: int
+    pending_count: int
+    gross_hammer_cents: int
+
+
+class AdminApproveRequest(BaseModel):
+    starts_at: Optional[datetime] = None
+    ends_at: datetime
+    is_featured: bool = False
+
+
+class AdminRejectRequest(BaseModel):
+    rejection_reason: str = Field(min_length=3, max_length=1000)
+
+
+class AdminScheduleRequest(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+
+
+class AdminOverviewResponse(BaseModel):
+    live_lots: int
+    upcoming_lots: int
+    closed_lots: int
+    pending_approvals: int
+    total_bids: int
+    active_bidders: int
+    live_volume_cents: int
+    closed_volume_cents: int
+    reserve_met_ratio: float
+    server_now: datetime
+
+
+class AuditLogOut(BaseModel):
+    id: str
+    actor_id: Optional[str] = None
+    actor_email: Optional[str] = None
+    actor_handle: Optional[str] = None
+    action: str
+    entity_type: str
+    entity_id: str
+    ip_address: Optional[str] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class AuditLogListResponse(BaseModel):
+    items: List[AuditLogOut]
+    total: int
+    page: int
+    page_size: int
