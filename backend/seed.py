@@ -14,24 +14,34 @@ from typing import Dict, List, Optional
 from sqlalchemy import delete, select
 
 from backend.audit import build_audit_log
+from backend.certificates import issue_certificate_for_lot
 from backend.config import get_settings
 from backend.database import dispose_engine, get_session_factory, init_schema, utc_now
-from backend.increments import compute_buyers_premium_cents
+from backend.escrow_ledger import ensure_opening_deposit, record_bid_hold
+from backend.increments import (
+    DEFAULT_VERIFIED_BUYING_POWER_CENTS,
+    compute_bid_hold_cents,
+    compute_buyers_premium_cents,
+)
 from backend.models import (
     AuditLog,
     Bid,
+    Certificate,
     EscrowInvoice,
+    LedgerEntry,
     Lot,
     LotImage,
     Notification,
     ProvenanceEvent,
     ProxyBid,
     RefreshToken,
+    RiskAlert,
     User,
     WatchlistItem,
 )
 from backend.routers.auth import DEMO_DIRECTORY
 from backend.security import hash_password
+from backend.simulator import SIMULATOR_ACCOUNTS
 
 
 def _build_lots_spec(now) -> List[Dict]:
@@ -627,6 +637,9 @@ async def seed_database(reset: bool = False) -> None:
         if reset:
             for model in (
                 AuditLog,
+                RiskAlert,
+                Certificate,
+                LedgerEntry,
                 EscrowInvoice,
                 Notification,
                 WatchlistItem,
@@ -641,7 +654,7 @@ async def seed_database(reset: bool = False) -> None:
                 await session.execute(delete(model))
             await session.commit()
 
-        # 1. Seed demo users idempotently
+        # 1. Seed demo users + simulator virtual paddles idempotently
         users_by_key: Dict[str, User] = {}
         key_by_email = {
             "admin@luxeauctions.com": "admin",
@@ -662,10 +675,31 @@ async def seed_database(reset: bool = False) -> None:
                     role=entry["role"],
                     is_active=True,
                     is_demo=True,
+                    credit_limit_cents=DEFAULT_VERIFIED_BUYING_POWER_CENTS,
                 )
                 session.add(existing)
                 await session.flush()
             users_by_key[key_by_email[email]] = existing
+            await ensure_opening_deposit(session, existing, now=now)
+
+        for sim in SIMULATOR_ACCOUNTS:
+            email = sim["email"].lower()
+            sim_user = await session.scalar(select(User).where(User.email == email))
+            if sim_user is None:
+                sim_pw = await hash_password("SimPaddle-NoDirectLogin-2026!")
+                sim_user = User(
+                    email=email,
+                    password_hash=sim_pw,
+                    full_name=sim["full_name"],
+                    paddle_handle=sim["paddle_handle"],
+                    role="bidder",
+                    is_active=True,
+                    is_demo=True,
+                    credit_limit_cents=2_500_000_000,  # $25M virtual liquidity
+                )
+                session.add(sim_user)
+                await session.flush()
+            await ensure_opening_deposit(session, sim_user, now=now)
 
         # 2. Seed 12 lots idempotently
         lots_by_number: Dict[str, Lot] = {}
@@ -781,24 +815,44 @@ async def seed_database(reset: bool = False) -> None:
                     )
                 )
 
-            # Generate escrow invoice for closed sold lots
+            # Record active 10% hold for live high bidder
+            if lot.status == "live" and high_bidder_key and current_price > 0:
+                await record_bid_hold(
+                    session,
+                    user=users_by_key[high_bidder_key],
+                    lot_id=lot.id,
+                    lot_number=lot.lot_number,
+                    amount_cents=compute_bid_hold_cents(current_price),
+                    now=now,
+                )
+
+            # Generate escrow invoice (tiered BP) & SHA-256 certificate for closed sold lots
             if lot.status == "closed" and winner_id and reserve_met:
-                premium = compute_buyers_premium_cents(lot.current_price_cents, settings.buyers_premium_bps)
+                premium = compute_buyers_premium_cents(lot.current_price_cents)
                 shipping = settings.default_shipping_insurance_cents
                 inv_num = "INV-2026-{}".format(lot.lot_number.split("-")[-1])
-                session.add(
-                    EscrowInvoice(
-                        invoice_number=inv_num,
-                        lot_id=lot.id,
-                        buyer_id=winner_id,
-                        hammer_price_cents=lot.current_price_cents,
-                        buyers_premium_cents=premium,
-                        insurance_shipping_cents=shipping,
-                        total_cents=lot.current_price_cents + premium + shipping,
-                        wire_reference="LUXE-ESC-{}".format(lot.lot_number.replace("-", "")),
-                        status="pending_escrow",
-                        issued_at=lot.closed_at or now,
-                    )
+                inv = EscrowInvoice(
+                    invoice_number=inv_num,
+                    lot_id=lot.id,
+                    buyer_id=winner_id,
+                    hammer_price_cents=lot.current_price_cents,
+                    buyers_premium_cents=premium,
+                    insurance_shipping_cents=shipping,
+                    total_cents=lot.current_price_cents + premium + shipping,
+                    wire_reference="LUXE-ESC-{}".format(lot.lot_number.replace("-", "")),
+                    status="pending_escrow",
+                    fulfillment_stage="escrow_pending",
+                    issued_at=lot.closed_at or now,
+                )
+                session.add(inv)
+                await session.flush()
+                await issue_certificate_for_lot(
+                    session,
+                    lot=lot,
+                    winner_id=winner_id,
+                    winner_handle=users_by_key[winner_key].paddle_handle if winner_key else "Paddle #----",
+                    invoice=inv,
+                    issued_at=lot.closed_at or now,
                 )
 
             session.add(
@@ -853,6 +907,37 @@ async def seed_database(reset: bool = False) -> None:
                         title="Congratulations — You won LA-2026-012",
                         body="Hammer price $205,000 on Art Deco Kashmir Sapphire Brooch. Escrow invoice INV-2026-012 is ready.",
                         is_read=False,
+                    )
+                )
+
+        existing_alerts = await session.scalar(select(RiskAlert.id).limit(1))
+        if existing_alerts is None:
+            patek = lots_by_number.get("LA-2026-001")
+            ferrari = lots_by_number.get("LA-2026-004")
+            if patek:
+                session.add(
+                    RiskAlert(
+                        lot_id=patek.id,
+                        bidder_id=users_by_key["rival"].id,
+                        severity="medium",
+                        risk_score=64,
+                        rule_code="rapid_ping_pong",
+                        summary="Rapid alternating two-paddle bidding duel on LA-2026-001",
+                        details_json=json.dumps({"window_seconds": 60, "distinct_paddles": 2, "note": "Seeded compliance sample"}),
+                        status="open",
+                    )
+                )
+            if ferrari:
+                session.add(
+                    RiskAlert(
+                        lot_id=ferrari.id,
+                        bidder_id=users_by_key["bidder"].id,
+                        severity="low",
+                        risk_score=32,
+                        rule_code="burst_velocity",
+                        summary="Elevated closing-hour bid cadence observed on LA-2026-004",
+                        details_json=json.dumps({"bids_in_15s": 3, "note": "Within normal collector bounds"}),
+                        status="approved",
                     )
                 )
 

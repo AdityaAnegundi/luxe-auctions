@@ -5,10 +5,13 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  FileText,
   Heart,
   MapPin,
+  Play,
   ShieldCheck,
   Sparkles,
+  Square,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -16,6 +19,8 @@ import { apiRequest, ApiError } from "../lib/api";
 import { audioEngine } from "../lib/audioEngine";
 import {
   categoryLabel,
+  computeBidHoldCents,
+  computeTieredBuyersPremium,
   formatCountdown,
   formatEstimateRange,
   formatRelativeTime,
@@ -32,6 +37,7 @@ import { useCountdown } from "../hooks/useCountdown";
 import { GlassVitrineCanvas } from "../components/vitrine/GlassVitrineCanvas";
 import { VitrineHud } from "../components/vitrine/VitrineHud";
 import { ReserveBadge, StatusPill } from "../components/catalog/StatusPill";
+import { BidTrajectoryChart } from "../components/analytics/BidTrajectoryChart";
 
 export function LotDetailPage() {
   const { lotId } = useParams<{ lotId: string }>();
@@ -60,7 +66,13 @@ export function LotDetailPage() {
   const [customAmount, setCustomAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [bidError, setBidError] = useState<string | null>(null);
+  const [bidErrorCode, setBidErrorCode] = useState<string | null>(null);
   const [softCloseFlash, setSoftCloseFlash] = useState(false);
+
+  // Solo-Demo Saleroom Bot Simulator state
+  const [simRunning, setSimRunning] = useState(false);
+  const [simIntensity, setSimIntensity] = useState<"calm" | "competitive" | "fierce">("competitive");
+  const [simBusy, setSimBusy] = useState(false);
 
   const lastTickSecRef = useRef<number | null>(null);
   const userHandleRef = useRef<string | null>(null);
@@ -101,6 +113,44 @@ export function LotDetailPage() {
   useEffect(() => {
     loadLot();
   }, [loadLot, user?.id]);
+
+  useEffect(() => {
+    if (!lotId) return;
+    apiRequest<{ running: boolean; intensity?: string | null }>(`/api/lots/${lotId}/simulate`)
+      .then((res) => {
+        setSimRunning(Boolean(res.running));
+        if (res.intensity === "calm" || res.intensity === "competitive" || res.intensity === "fierce") {
+          setSimIntensity(res.intensity);
+        }
+      })
+      .catch(() => {});
+  }, [lotId]);
+
+  const toggleSimulator = async () => {
+    if (!lot) return;
+    audioEngine.unlock();
+    audioEngine.click();
+    setSimBusy(true);
+    try {
+      const action = simRunning ? "stop" : "start";
+      const res = await apiRequest<{ running: boolean; intensity?: string | null }>(`/api/lots/${lot.id}/simulate`, {
+        method: "POST",
+        body: JSON.stringify({ action, intensity: simIntensity }),
+      });
+      setSimRunning(Boolean(res.running));
+      pushToast({
+        tone: res.running ? "gold" : "neutral",
+        title: res.running ? `Saleroom Simulator Active (${simIntensity})` : "Saleroom Simulator Stopped",
+        message: res.running
+          ? "Virtual paddles from Geneva, Tokyo & London are now competing live."
+          : "Automated bidding paused.",
+      });
+    } catch (err) {
+      pushToast({ tone: "danger", title: "Simulator unavailable", message: err instanceof ApiError ? err.message : undefined });
+    } finally {
+      setSimBusy(false);
+    }
+  };
 
   // Real-time WebSocket room for this lot
   useEffect(() => {
@@ -192,10 +242,12 @@ export function LotDetailPage() {
                   status: "closed",
                   winner_handle: (p.winner_handle as string | null) ?? null,
                   you_won: won,
+                  cert_hash: (p.cert_hash as string | null) ?? prev.cert_hash,
                   current_price_cents: Number(p.current_price_cents ?? prev.current_price_cents),
                 }
               : prev,
           );
+          setSimRunning(false);
           audioEngine.gavelClose(won);
           pushToast({
             tone: won ? "gold" : "neutral",
@@ -253,6 +305,7 @@ export function LotDetailPage() {
     }
     audioEngine.unlock();
     setBidError(null);
+    setBidErrorCode(null);
     setSubmitting(true);
 
     const requestId = `cli-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -316,6 +369,7 @@ export function LotDetailPage() {
       setBids((prev) => prev.filter((b) => b.id !== requestId));
       const msg = err instanceof ApiError ? err.message : "Bid rejected.";
       setBidError(msg);
+      setBidErrorCode(err instanceof ApiError ? err.code : null);
       audioEngine.outbidAlert();
       pushToast({ tone: "danger", title: "Bid Not Accepted", message: msg });
     } finally {
@@ -356,7 +410,10 @@ export function LotDetailPage() {
     lot.min_next_bid_cents + inc * 2,
     lot.min_next_bid_cents + inc * 4,
   ];
-  const estimatedPremium = Math.round((displayPrice * lot.buyers_premium_bps) / 10000);
+  const bpCalc = computeTieredBuyersPremium(displayPrice);
+  const estimatedPremium = bpCalc.totalCents;
+  const allInEstimateCents = displayPrice + estimatedPremium;
+  const activeHoldCents = computeBidHoldCents(lot.status === "live" ? lot.min_next_bid_cents : displayPrice);
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] pt-20 animate-editorial-in">
@@ -375,13 +432,50 @@ export function LotDetailPage() {
             Back to Lot Map
           </button>
 
-          <div className="pointer-events-auto hidden sm:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-hud text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--text-muted)]">
-            {wsStatus === "connected" ? (
-              <Wifi className="w-3 h-3 text-[var(--accent-gold)]" />
-            ) : (
-              <WifiOff className="w-3 h-3 text-[var(--danger-text)]" />
+          <div className="pointer-events-auto flex items-center gap-2 flex-wrap justify-end">
+            {lot.status === "live" && (
+              <div className="inline-flex items-center gap-1 rounded-full glass-hud p-1 border border-[var(--border-gold)]">
+                <select
+                  value={simIntensity}
+                  onChange={(e) => setSimIntensity(e.target.value as "calm" | "competitive" | "fierce")}
+                  disabled={simRunning}
+                  aria-label="Simulation intensity"
+                  className="bg-transparent text-[10px] font-mono uppercase pl-2 pr-1 py-1 text-[var(--text-secondary)] outline-none cursor-pointer disabled:opacity-60"
+                >
+                  <option value="calm">Calm</option>
+                  <option value="competitive">Competitive</option>
+                  <option value="fierce">Fierce</option>
+                </select>
+                <button
+                  type="button"
+                  disabled={simBusy}
+                  onClick={toggleSimulator}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-medium uppercase tracking-[0.13em] transition-colors ${
+                    simRunning
+                      ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB]"
+                      : "bg-[var(--bg-elevated)] text-[var(--accent-gold-ink)] hover:bg-[var(--bg-subtle)]"
+                  }`}
+                >
+                  {simRunning ? (
+                    <>
+                      <Square className="w-2.5 h-2.5 fill-current" /> Stop Sim
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-2.5 h-2.5 fill-current" /> Simulate Saleroom
+                    </>
+                  )}
+                </button>
+              </div>
             )}
-            <span>{wsStatus === "connected" ? "Live Saleroom Sync" : wsStatus}</span>
+            <div className="hidden sm:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-hud text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--text-muted)]">
+              {wsStatus === "connected" ? (
+                <Wifi className="w-3 h-3 text-[var(--accent-gold)]" />
+              ) : (
+                <WifiOff className="w-3 h-3 text-[var(--danger-text)]" />
+              )}
+              <span>{wsStatus === "connected" ? "Live Saleroom Sync" : wsStatus}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -646,8 +740,16 @@ export function LotDetailPage() {
                       </div>
 
                       {bidError && (
-                        <div className="text-[11px] rounded-sm px-3 py-2 bg-[var(--danger-bg)] text-[var(--danger-text)] border border-[var(--danger-border)]">
-                          {bidError}
+                        <div className="text-[11px] rounded-sm px-3 py-2 bg-[var(--danger-bg)] text-[var(--danger-text)] border border-[var(--danger-border)] space-y-1.5">
+                          <div>{bidError}</div>
+                          {bidErrorCode === "insufficient_buying_power" && (
+                            <Link
+                              to="/dashboard?tab=wallet"
+                              className="inline-block underline font-medium text-[var(--accent-bordeaux)]"
+                            >
+                              Request Credit Increase in Wallet →
+                            </Link>
+                          )}
                         </div>
                       )}
 
@@ -669,28 +771,46 @@ export function LotDetailPage() {
                     </form>
                   </div>
                 ) : (
-                  <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 text-sm text-[var(--text-secondary)] leading-relaxed">
-                    {lot.status === "upcoming"
-                      ? "Preview mode — inspect this piece inside the 3D Glass Vitrine before bidding opens. Add it to your watchlist for live opening alerts."
-                      : lot.winner_handle
-                        ? `Auction closed — hammered sold to ${lot.winner_handle} at ${formatUsd(lot.current_price_cents)}.`
-                        : "Auction closed — lot did not meet confidential reserve."}
+                  <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 text-sm text-[var(--text-secondary)] leading-relaxed space-y-3">
+                    <p>
+                      {lot.status === "upcoming"
+                        ? "Preview mode — inspect this piece inside the 3D Glass Vitrine before bidding opens. Add it to your watchlist for live opening alerts."
+                        : lot.winner_handle
+                          ? `Auction closed — hammered sold to ${lot.winner_handle} at ${formatUsd(lot.current_price_cents)}.`
+                          : "Auction closed — lot did not meet confidential reserve."}
+                    </p>
+                    {lot.cert_hash && (
+                      <Link
+                        to={`/verify/${lot.cert_hash}`}
+                        onClick={() => audioEngine.click()}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] text-[10.5px] font-mono uppercase tracking-[0.12em] border border-[var(--accent-gold)]/55"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-[#DFC89B]" />
+                        Verify SHA-256 Certificate &amp; PDF
+                      </Link>
+                    )}
                   </div>
                 )}
               </div>
 
               <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1.5 text-[11px] font-mono text-[var(--text-muted)]">
                 <div className="flex justify-between">
-                  <span>Buyer&apos;s Premium (20%)</span>
+                  <span>Tiered Buyer&apos;s Premium (25/20/15%)</span>
                   <span>+{formatUsd(estimatedPremium)}</span>
                 </div>
+                <div className="flex justify-between text-[var(--text-primary)] font-medium">
+                  <span>All-in Est. incl. Buyer&apos;s Premium</span>
+                  <span>{formatUsd(allInEstimateCents)}</span>
+                </div>
+                {lot.status === "live" && (
+                  <div className="flex justify-between">
+                    <span>10% Refundable Bid Hold</span>
+                    <span className="text-[var(--accent-gold-ink)]">{formatUsd(activeHoldCents)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span>Vault Origin</span>
                   <span className="text-[var(--text-secondary)]">{lot.vault_region}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Consignor Handle</span>
-                  <span className="text-[var(--text-secondary)]">{lot.consignor_handle}</span>
                 </div>
               </div>
             </div>
@@ -752,7 +872,14 @@ export function LotDetailPage() {
                   {bids.length} recorded
                 </span>
               </div>
-              <div className="max-h-[480px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
+              <BidTrajectoryChart
+                bids={bids}
+                startingPriceCents={lot.starting_price_cents}
+                estimateLowCents={lot.estimate_low_cents}
+                estimateHighCents={lot.estimate_high_cents}
+                status={lot.status}
+              />
+              <div className="max-h-[420px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
                 {bids.length === 0 ? (
                   <div className="p-10 text-center text-sm text-[var(--text-muted)]">
                     No bids placed yet. Opening bid begins at{" "}

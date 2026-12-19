@@ -12,20 +12,39 @@ from sqlalchemy.orm import selectinload
 from backend.auction_engine import close_lot
 from backend.audit import record_audit_log
 from backend.database import get_db, utc_now
-from backend.models import AuditLog, Bid, Lot, Notification, User
+from backend.escrow_ledger import append_ledger_entry, ensure_opening_deposit
+from backend.increments import compute_tiered_buyers_premium
+from backend.models import (
+    AuditLog,
+    Bid,
+    Certificate,
+    EscrowInvoice,
+    Lot,
+    Notification,
+    RiskAlert,
+    User,
+)
+from backend.observability import telemetry
 from backend.rate_limit import get_client_ip
 from backend.schemas import (
     AdminApproveRequest,
+    AdminCreditReviewRequest,
     AdminLotLocationUpdate,
     AdminOverviewResponse,
     AdminRejectRequest,
     AdminScheduleRequest,
     AuditLogListResponse,
     AuditLogOut,
+    BuyersPremiumTierOut,
+    EscrowInvoiceOut,
+    FulfillmentUpdateRequest,
     LotAdminOut,
+    RiskAlertOut,
+    RiskReviewRequest,
 )
 from backend.security import require_roles
-from backend.serializers import serialize_lot_detail
+from backend.serializers import primary_image_url, serialize_lot_detail
+from backend.simulator import simulator
 from backend.ws_manager import ws_manager
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -403,3 +422,278 @@ async def list_audit_logs(
             )
         )
     return AuditLogListResponse(items=items, total=total, page=page, page_size=page_size)
+
+
+@router.get("/risk-alerts", response_model=List[RiskAlertOut])
+async def list_risk_alerts(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> List[RiskAlertOut]:
+    stmt = select(RiskAlert).order_by(RiskAlert.created_at.desc()).limit(100)
+    if status_filter and status_filter != "all":
+        stmt = stmt.where(RiskAlert.status == status_filter)
+    rows = list((await session.scalars(stmt)).all())
+    lot_ids = {r.lot_id for r in rows}
+    bidder_ids = {r.bidder_id for r in rows if r.bidder_id}
+    lot_nums = {}
+    if lot_ids:
+        res = await session.execute(select(Lot.id, Lot.lot_number).where(Lot.id.in_(lot_ids)))
+        lot_nums = {lid: ln for lid, ln in res.all()}
+    handles = {}
+    if bidder_ids:
+        res = await session.execute(select(User.id, User.paddle_handle).where(User.id.in_(bidder_ids)))
+        handles = {uid: ph for uid, ph in res.all()}
+
+    out: List[RiskAlertOut] = []
+    for r in rows:
+        try:
+            details = json.loads(r.details_json or "{}")
+        except Exception:
+            details = {}
+        out.append(
+            RiskAlertOut(
+                id=r.id,
+                lot_id=r.lot_id,
+                lot_number=lot_nums.get(r.lot_id),
+                bid_id=r.bid_id,
+                bidder_handle=handles.get(r.bidder_id) if r.bidder_id else None,
+                severity=r.severity,
+                risk_score=r.risk_score,
+                rule_code=r.rule_code,
+                summary=r.summary,
+                details=details,
+                status=r.status,
+                reviewed_at=r.reviewed_at,
+                created_at=r.created_at,
+            )
+        )
+    return out
+
+
+@router.post("/risk-alerts/{alert_id}/review", response_model=RiskAlertOut)
+async def review_risk_alert(
+    alert_id: str,
+    payload: RiskReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> RiskAlertOut:
+    alert = await session.scalar(select(RiskAlert).where(RiskAlert.id == alert_id))
+    if alert is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Risk alert not found.")
+    action = payload.action.lower().strip()
+    if action not in ("approve", "flag"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Action must be 'approve' or 'flag'.")
+    alert.status = "approved" if action == "approve" else "flagged"
+    alert.reviewed_by_id = current_user.id
+    alert.reviewed_at = utc_now()
+    await record_audit_log(
+        session=session,
+        action="risk_alert.{}".format(alert.status),
+        entity_type="risk_alert",
+        entity_id=alert.id,
+        actor_id=current_user.id,
+        ip_address=get_client_ip(request),
+        metadata={"rule_code": alert.rule_code, "risk_score": alert.risk_score},
+    )
+    await session.commit()
+    lot_num = await session.scalar(select(Lot.lot_number).where(Lot.id == alert.lot_id))
+    handle = (
+        await session.scalar(select(User.paddle_handle).where(User.id == alert.bidder_id))
+        if alert.bidder_id
+        else None
+    )
+    try:
+        details = json.loads(alert.details_json or "{}")
+    except Exception:
+        details = {}
+    return RiskAlertOut(
+        id=alert.id,
+        lot_id=alert.lot_id,
+        lot_number=lot_num,
+        bid_id=alert.bid_id,
+        bidder_handle=handle,
+        severity=alert.severity,
+        risk_score=alert.risk_score,
+        rule_code=alert.rule_code,
+        summary=alert.summary,
+        details=details,
+        status=alert.status,
+        reviewed_at=alert.reviewed_at,
+        created_at=alert.created_at,
+    )
+
+
+@router.get("/invoices", response_model=List[EscrowInvoiceOut])
+async def admin_list_invoices(
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> List[EscrowInvoiceOut]:
+    rows = list(
+        (
+            await session.scalars(
+                select(EscrowInvoice)
+                .options(selectinload(EscrowInvoice.lot).selectinload(Lot.images))
+                .order_by(EscrowInvoice.issued_at.desc())
+            )
+        ).all()
+    )
+    out: List[EscrowInvoiceOut] = []
+    for inv in rows:
+        _, breakdown = compute_tiered_buyers_premium(inv.hammer_price_cents)
+        cert_hash = await session.scalar(select(Certificate.cert_hash).where(Certificate.lot_id == inv.lot_id))
+        out.append(
+            EscrowInvoiceOut(
+                id=inv.id,
+                invoice_number=inv.invoice_number,
+                lot_id=inv.lot_id,
+                lot_number=inv.lot.lot_number,
+                lot_title=inv.lot.title,
+                lot_image_url=primary_image_url(inv.lot),
+                hammer_price_cents=inv.hammer_price_cents,
+                buyers_premium_cents=inv.buyers_premium_cents,
+                buyers_premium_breakdown=[BuyersPremiumTierOut(**t) for t in breakdown],
+                insurance_shipping_cents=inv.insurance_shipping_cents,
+                total_cents=inv.total_cents,
+                wire_reference=inv.wire_reference,
+                status=inv.status,
+                fulfillment_stage=inv.fulfillment_stage,
+                fulfillment_updated_at=inv.fulfillment_updated_at,
+                fulfillment_notes=inv.fulfillment_notes,
+                cert_hash=cert_hash,
+                issued_at=inv.issued_at,
+                paid_at=inv.paid_at,
+            )
+        )
+    return out
+
+
+@router.patch("/invoices/{invoice_id}/fulfillment", response_model=EscrowInvoiceOut)
+async def update_invoice_fulfillment(
+    invoice_id: str,
+    payload: FulfillmentUpdateRequest,
+    request: Request,
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> EscrowInvoiceOut:
+    inv = await session.scalar(
+        select(EscrowInvoice)
+        .options(selectinload(EscrowInvoice.lot).selectinload(Lot.images))
+        .where(EscrowInvoice.id == invoice_id)
+    )
+    if inv is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found.")
+    inv.fulfillment_stage = payload.fulfillment_stage
+    inv.fulfillment_updated_at = utc_now()
+    if payload.fulfillment_notes.strip():
+        inv.fulfillment_notes = payload.fulfillment_notes.strip()
+    if payload.fulfillment_stage in ("escrow_funded", "vault_inspection", "delivered") and inv.status == "pending_escrow":
+        inv.status = "paid_mock"
+        inv.paid_at = inv.paid_at or utc_now()
+    await record_audit_log(
+        session=session,
+        action="invoice.fulfillment_updated",
+        entity_type="escrow_invoice",
+        entity_id=inv.id,
+        actor_id=current_user.id,
+        ip_address=get_client_ip(request),
+        metadata={"stage": inv.fulfillment_stage},
+    )
+    await session.commit()
+    _, breakdown = compute_tiered_buyers_premium(inv.hammer_price_cents)
+    cert_hash = await session.scalar(select(Certificate.cert_hash).where(Certificate.lot_id == inv.lot_id))
+    return EscrowInvoiceOut(
+        id=inv.id,
+        invoice_number=inv.invoice_number,
+        lot_id=inv.lot_id,
+        lot_number=inv.lot.lot_number,
+        lot_title=inv.lot.title,
+        lot_image_url=primary_image_url(inv.lot),
+        hammer_price_cents=inv.hammer_price_cents,
+        buyers_premium_cents=inv.buyers_premium_cents,
+        buyers_premium_breakdown=[BuyersPremiumTierOut(**t) for t in breakdown],
+        insurance_shipping_cents=inv.insurance_shipping_cents,
+        total_cents=inv.total_cents,
+        wire_reference=inv.wire_reference,
+        status=inv.status,
+        fulfillment_stage=inv.fulfillment_stage,
+        fulfillment_updated_at=inv.fulfillment_updated_at,
+        fulfillment_notes=inv.fulfillment_notes,
+        cert_hash=cert_hash,
+        issued_at=inv.issued_at,
+        paid_at=inv.paid_at,
+    )
+
+
+@router.get("/credit-requests")
+async def list_credit_requests(
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> List[dict]:
+    users = list(
+        (await session.scalars(select(User).where(User.credit_request_status == "pending"))).all()
+    )
+    return [
+        {
+            "user_id": u.id,
+            "full_name": u.full_name,
+            "email": u.email,
+            "paddle_handle": u.paddle_handle,
+            "current_limit_cents": int(u.credit_limit_cents),
+            "requested_limit_cents": int(u.credit_request_cents or 0),
+        }
+        for u in users
+    ]
+
+
+@router.post("/credit-requests/{user_id}/review")
+async def review_credit_request(
+    user_id: str,
+    payload: AdminCreditReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    target = await session.scalar(select(User).where(User.id == user_id))
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    action = payload.action.lower().strip()
+    if action == "approve" and target.credit_request_cents and target.credit_request_cents > target.credit_limit_cents:
+        delta = int(target.credit_request_cents) - int(target.credit_limit_cents)
+        await ensure_opening_deposit(session, target)
+        await append_ledger_entry(
+            session,
+            user_id=target.id,
+            entry_type="credit_adjustment",
+            direction="credit",
+            amount_cents=delta,
+            reference_code="CREDIT-{}".format(target.id[:8].upper()),
+            description="Approved buying-power credit increase",
+        )
+        target.credit_limit_cents = int(target.credit_request_cents)
+        target.credit_request_status = "approved"
+    else:
+        target.credit_request_status = "declined"
+    await record_audit_log(
+        session=session,
+        action="wallet.credit_{}".format(target.credit_request_status),
+        entity_type="user",
+        entity_id=target.id,
+        actor_id=current_user.id,
+        ip_address=get_client_ip(request),
+        metadata={"new_limit_cents": int(target.credit_limit_cents)},
+    )
+    await session.commit()
+    return {
+        "user_id": target.id,
+        "status": target.credit_request_status,
+        "credit_limit_cents": int(target.credit_limit_cents),
+    }
+
+
+@router.get("/telemetry")
+async def get_admin_telemetry(
+    current_user: User = Depends(require_roles("admin")),
+) -> dict:
+    return telemetry.snapshot(ws_manager.stats(), active_simulators=simulator.active_count())

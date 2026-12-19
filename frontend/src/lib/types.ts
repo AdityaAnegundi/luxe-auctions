@@ -135,6 +135,7 @@ export interface LotDetail extends LotSummary {
   you_won: boolean;
   buyers_premium_bps: number;
   my_proxy_max_cents: number | null;
+  cert_hash?: string | null;
   model_palette: Record<string, string>;
   annotations: SpatialAnnotation[];
   images: LotImage[];
@@ -193,6 +194,13 @@ export interface NotificationItem {
   created_at: string;
 }
 
+export interface BuyersPremiumTier {
+  label: string;
+  rate_bps: number;
+  taxable_cents: number;
+  fee_cents: number;
+}
+
 export interface EscrowInvoice {
   id: string;
   invoice_number: string;
@@ -202,12 +210,131 @@ export interface EscrowInvoice {
   lot_image_url: string | null;
   hammer_price_cents: number;
   buyers_premium_cents: number;
+  buyers_premium_breakdown?: BuyersPremiumTier[];
   insurance_shipping_cents: number;
   total_cents: number;
   wire_reference: string;
   status: "pending_escrow" | "paid_mock" | "released";
+  fulfillment_stage: "escrow_pending" | "escrow_funded" | "vault_inspection" | "delivered";
+  fulfillment_updated_at?: string | null;
+  fulfillment_notes?: string;
+  cert_hash?: string | null;
   issued_at: string;
   paid_at: string | null;
+}
+
+export interface LedgerEntry {
+  id: string;
+  lot_id: string | null;
+  bid_id: string | null;
+  entry_type: "deposit" | "hold" | "release" | "settlement" | "buyers_premium" | "credit_adjustment";
+  direction: "credit" | "debit";
+  amount_cents: number;
+  balance_after_cents: number;
+  hold_total_after_cents: number;
+  reference_code: string;
+  description: string;
+  created_at: string;
+}
+
+export interface WalletSummary {
+  credit_limit_cents: number;
+  available_cents: number;
+  held_cents: number;
+  total_equity_cents: number;
+  credit_request_status: string | null;
+  credit_request_cents: number | null;
+  entries: LedgerEntry[];
+}
+
+export interface RiskAlert {
+  id: string;
+  lot_id: string;
+  lot_number: string | null;
+  bid_id: string | null;
+  bidder_handle: string | null;
+  severity: "low" | "medium" | "high";
+  risk_score: number;
+  rule_code: string;
+  summary: string;
+  details: Record<string, unknown>;
+  status: "open" | "approved" | "flagged";
+  reviewed_at: string | null;
+  created_at: string;
+}
+
+export interface CreditRequestItem {
+  user_id: string;
+  full_name: string;
+  email: string;
+  paddle_handle: string;
+  current_limit_cents: number;
+  requested_limit_cents: number;
+}
+
+export interface TelemetrySnapshot {
+  uptime_seconds: number;
+  requests_total: number;
+  requests_4xx: number;
+  requests_5xx: number;
+  latency_ms: { p50: number; p95: number; p99: number; samples: number };
+  bids: {
+    accepted: number;
+    conflicts: number;
+    insufficient_power: number;
+    lock_retries: number;
+    conflict_rate: number;
+  };
+  websockets: {
+    active_lot_rooms: number;
+    lot_connections: number;
+    catalog_connections: number;
+    user_connections: number;
+    total_connections: number;
+  };
+  ws_broadcasts: number;
+  ws_last_fanout_ms: number;
+  active_simulators: number;
+  recent_requests: {
+    request_id: string;
+    method: string;
+    path: string;
+    status: number;
+    duration_ms: number;
+    ts: string;
+  }[];
+}
+
+export interface CertificateVerification {
+  cert_hash: string;
+  recomputed_hash: string;
+  verified: boolean;
+  lot_id: string;
+  lot_number: string;
+  lot_title: string;
+  maker: string;
+  vault_location: string;
+  authenticity_cert: string;
+  winner_handle: string;
+  hammer_price_cents: number;
+  buyers_premium_cents: number;
+  total_cents: number;
+  invoice_number: string | null;
+  invoice_status: string | null;
+  fulfillment_stage: string | null;
+  image_url: string | null;
+  issued_at: string;
+  payload: {
+    subtitle?: string;
+    year_label?: string;
+    salon_wing?: string;
+    vault_region?: string;
+    condition_grade?: string;
+    inspector_name?: string;
+    insurance_shipping_cents?: number;
+    buyers_premium_breakdown?: BuyersPremiumTier[];
+    provenance?: { year_label: string; title: string; location: string; details: string }[];
+  };
 }
 
 export interface ConsignorSummary {

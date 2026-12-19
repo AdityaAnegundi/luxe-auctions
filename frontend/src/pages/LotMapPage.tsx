@@ -130,6 +130,18 @@ export function LotMapPage() {
     });
   }, [mode, region, wingFilter, statusFilter, categoryFilter, zoom, pan]);
 
+  // Listen for Command Palette switching floorplan <-> global
+  useEffect(() => {
+    const sync = () => {
+      const next = loadMapState();
+      setMode(next.mode);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+    };
+    window.addEventListener("luxe:map-state-changed", sync);
+    return () => window.removeEventListener("luxe:map-state-changed", sync);
+  }, []);
+
   // Periodic tick so Closing Soon pulse threshold stays accurate
   useEffect(() => {
     const id = window.setInterval(() => setClockTick((t) => t + 1), 15_000);

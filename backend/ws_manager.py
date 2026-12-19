@@ -3,11 +3,13 @@
 import asyncio
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional, Set
 
 from fastapi import WebSocket
 
 from backend.database import utc_now
+from backend.observability import telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +72,27 @@ class WebSocketManager:
                     self._user_clients.pop(user_id, None)
 
     async def _send_batch(self, targets: List[WebSocket], message: str) -> List[WebSocket]:
+        t0 = time.perf_counter()
         dead: List[WebSocket] = []
         for ws in targets:
             try:
                 await ws.send_text(message)
             except Exception:
                 dead.append(ws)
+        telemetry.record_ws_broadcast((time.perf_counter() - t0) * 1000.0)
         return dead
+
+    def stats(self) -> Dict[str, int]:
+        lot_conns = sum(len(room) for room in self._lot_rooms.values())
+        catalog_conns = len(self._catalog_clients)
+        user_conns = sum(len(socks) for socks in self._user_clients.values())
+        return {
+            "active_lot_rooms": len(self._lot_rooms),
+            "lot_connections": lot_conns,
+            "catalog_connections": catalog_conns,
+            "user_connections": user_conns,
+            "total_connections": lot_conns + catalog_conns + user_conns,
+        }
 
     async def broadcast_lot(self, lot_id: str, event_type: str, payload: Dict[str, Any]) -> None:
         async with self._lock:

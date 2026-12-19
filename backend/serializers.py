@@ -10,7 +10,7 @@ from backend.auction_engine import reserve_status_label
 from backend.config import get_settings
 from backend.database import utc_now
 from backend.increments import compute_min_next_bid_cents
-from backend.models import Bid, Lot, ProxyBid, User, WatchlistItem
+from backend.models import Bid, Certificate, Lot, ProxyBid, User, WatchlistItem
 from backend.schemas import (
     BidOut,
     LotAdminOut,
@@ -183,6 +183,7 @@ async def serialize_lot_detail(
             )
         )
 
+    cert_hash = await session.scalar(select(Certificate.cert_hash).where(Certificate.lot_id == lot.id))
     min_next = compute_min_next_bid_cents(
         lot.starting_price_cents, lot.current_price_cents, lot.bid_count
     )
@@ -233,6 +234,7 @@ async def serialize_lot_detail(
         you_won=bool(viewer_id and lot.winner_id == viewer_id),
         buyers_premium_bps=settings.buyers_premium_bps,
         my_proxy_max_cents=my_proxy_max,
+        cert_hash=cert_hash,
         model_palette=parse_json_dict(lot.model_palette_json),
         annotations=parse_annotations(lot.annotations_json),
         images=[LotImageOut.model_validate(img) for img in lot.images],

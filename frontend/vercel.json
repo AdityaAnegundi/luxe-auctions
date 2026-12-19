@@ -1,0 +1,27 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "framework": "vite",
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "https://luxe-auctions-api.onrender.com/api/$1"
+    },
+    {
+      "source": "/static/(.*)",
+      "destination": "https://luxe-auctions-api.onrender.com/static/$1"
+    },
+    {
+      "source": "/healthz",
+      "destination": "https://luxe-auctions-api.onrender.com/healthz"
+    },
+    {
+      "source": "/metrics",
+      "destination": "https://luxe-auctions-api.onrender.com/metrics"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

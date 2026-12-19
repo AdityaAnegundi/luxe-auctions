@@ -72,3 +72,49 @@ export function parseDollarsToCents(input: string): number | null {
   if (!Number.isFinite(num) || num <= 0) return null;
   return Math.round(num * 100);
 }
+
+export interface PremiumTierBreakdown {
+  label: string;
+  ratePct: number;
+  taxableCents: number;
+  feeCents: number;
+}
+
+/** Exact marginal tiered Buyer's Premium (25% <= $500k, 20% $500k-$2M, 15% > $2M). */
+export function computeTieredBuyersPremium(hammerCents: number): {
+  totalCents: number;
+  breakdown: PremiumTierBreakdown[];
+} {
+  if (hammerCents <= 0) return { totalCents: 0, breakdown: [] };
+  const tiers: { upper: number | null; bps: number; label: string }[] = [
+    { upper: 50_000_000, bps: 2500, label: "Up to $500k" },
+    { upper: 200_000_000, bps: 2000, label: "$500k – $2M" },
+    { upper: null, bps: 1500, label: "Above $2M" },
+  ];
+  let lower = 0;
+  let total = 0;
+  const breakdown: PremiumTierBreakdown[] = [];
+  for (const t of tiers) {
+    if (hammerCents <= lower) break;
+    const top = t.upper === null ? hammerCents : Math.min(hammerCents, t.upper);
+    const slice = top - lower;
+    const fee = Math.floor((slice * t.bps + 5000) / 10000);
+    total += fee;
+    breakdown.push({ label: t.label, ratePct: t.bps / 100, taxableCents: slice, feeCents: fee });
+    if (t.upper === null) break;
+    lower = t.upper;
+  }
+  return { totalCents: total, breakdown };
+}
+
+export function computeBidHoldCents(amountCents: number): number {
+  if (amountCents <= 0) return 0;
+  return Math.floor((amountCents * 1000 + 5000) / 10000);
+}
+
+export const FULFILLMENT_STAGES = [
+  { key: "escrow_pending", label: "Escrow Pending" },
+  { key: "escrow_funded", label: "Escrow Funded" },
+  { key: "vault_inspection", label: "Vault Inspection" },
+  { key: "delivered", label: "Armored Transit & Delivered" },
+] as const;

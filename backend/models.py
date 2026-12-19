@@ -37,10 +37,14 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(20), nullable=False, default="bidder")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    credit_limit_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=250_000_000)
+    credit_request_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
+    credit_request_cents: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
 
     __table_args__ = (
         CheckConstraint("role IN ('bidder', 'consignor', 'admin')", name="ck_users_role"),
+        CheckConstraint("credit_limit_cents >= 0", name="ck_users_credit_limit_non_negative"),
     )
 
 
@@ -326,6 +330,9 @@ class EscrowInvoice(Base):
     total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
     wire_reference: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending_escrow")
+    fulfillment_stage: Mapped[str] = mapped_column(String(32), nullable=False, default="escrow_pending")
+    fulfillment_updated_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
+    fulfillment_notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
     issued_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
     paid_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
 
@@ -336,6 +343,108 @@ class EscrowInvoice(Base):
             "status IN ('pending_escrow', 'paid_mock', 'released')",
             name="ck_invoices_status",
         ),
+        CheckConstraint(
+            "fulfillment_stage IN ('escrow_pending', 'escrow_funded', 'vault_inspection', 'delivered')",
+            name="ck_invoices_fulfillment_stage",
+        ),
+    )
+
+
+class LedgerEntry(Base):
+    """Immutable double-entry escrow & buying-power ledger rows."""
+
+    __tablename__ = "ledger_entries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    lot_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("lots.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    bid_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("bids.id", ondelete="SET NULL"), nullable=True
+    )
+    entry_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)
+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    balance_after_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    hold_total_after_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    reference_code: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
+    description: Mapped[str] = mapped_column(String(280), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, index=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "entry_type IN ('deposit', 'hold', 'release', 'settlement', 'buyers_premium', 'credit_adjustment')",
+            name="ck_ledger_entry_type",
+        ),
+        CheckConstraint("direction IN ('credit', 'debit')", name="ck_ledger_direction"),
+        CheckConstraint("amount_cents > 0", name="ck_ledger_amount_positive"),
+        Index("ix_ledger_user_lot", "user_id", "lot_id", "entry_type"),
+    )
+
+
+class Certificate(Base):
+    """Deterministic SHA-256 provenance & hammer authenticity certificate."""
+
+    __tablename__ = "certificates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    cert_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    lot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("lots.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    invoice_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("escrow_invoices.id", ondelete="SET NULL"), nullable=True
+    )
+    winner_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    winner_handle: Mapped[str] = mapped_column(String(40), nullable=False)
+    lot_number: Mapped[str] = mapped_column(String(32), nullable=False)
+    lot_title: Mapped[str] = mapped_column(String(200), nullable=False)
+    maker: Mapped[str] = mapped_column(String(140), nullable=False)
+    vault_location: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    authenticity_cert: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    hammer_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    buyers_premium_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    total_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
+
+
+class RiskAlert(Base):
+    """Shill-bidding and anomaly alerts produced by the deterministic risk scorer."""
+
+    __tablename__ = "risk_alerts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    lot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("lots.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    bid_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("bids.id", ondelete="SET NULL"), nullable=True
+    )
+    bidder_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    risk_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    rule_code: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    summary: Mapped[str] = mapped_column(String(240), nullable=False)
+    details_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open", index=True)
+    reviewed_by_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, index=True)
+
+    __table_args__ = (
+        CheckConstraint("severity IN ('low', 'medium', 'high')", name="ck_risk_severity"),
+        CheckConstraint("status IN ('open', 'approved', 'flagged')", name="ck_risk_status"),
+        CheckConstraint("risk_score >= 0 AND risk_score <= 100", name="ck_risk_score_bounds"),
     )
 
 

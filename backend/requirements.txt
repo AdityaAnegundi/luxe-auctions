@@ -13,6 +13,7 @@ PyJWT>=2.8,<3.0
 python-multipart>=0.0.9,<1.0
 websockets>=12.0,<15.0
 python-dotenv>=1.0,<2.0
+fpdf2>=2.7,<3.0
 
 # Optional / production drivers (install in Postgres/Redis deployments):
 # asyncpg>=0.29,<1.0

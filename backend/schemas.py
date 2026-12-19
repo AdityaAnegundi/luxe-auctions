@@ -18,6 +18,7 @@ class UserPublic(BaseModel):
     role: str
     is_active: bool
     is_demo: bool
+    credit_limit_cents: int = 250_000_000
     created_at: datetime
 
 
@@ -181,6 +182,7 @@ class LotDetailOut(LotSummaryOut):
     you_won: bool = False
     buyers_premium_bps: int = 2000
     my_proxy_max_cents: Optional[int] = None
+    cert_hash: Optional[str] = None
     model_palette: Dict[str, Any] = Field(default_factory=dict)
     annotations: List[SpatialAnnotation] = Field(default_factory=list)
     images: List[LotImageOut] = Field(default_factory=list)
@@ -264,6 +266,13 @@ class NotificationOut(BaseModel):
     created_at: datetime
 
 
+class BuyersPremiumTierOut(BaseModel):
+    label: str
+    rate_bps: int
+    taxable_cents: int
+    fee_cents: int
+
+
 class EscrowInvoiceOut(BaseModel):
     id: str
     invoice_number: str
@@ -273,12 +282,88 @@ class EscrowInvoiceOut(BaseModel):
     lot_image_url: Optional[str] = None
     hammer_price_cents: int
     buyers_premium_cents: int
+    buyers_premium_breakdown: List[BuyersPremiumTierOut] = Field(default_factory=list)
     insurance_shipping_cents: int
     total_cents: int
     wire_reference: str
     status: str
+    fulfillment_stage: str = "escrow_pending"
+    fulfillment_updated_at: Optional[datetime] = None
+    fulfillment_notes: str = ""
+    cert_hash: Optional[str] = None
     issued_at: datetime
     paid_at: Optional[datetime] = None
+
+
+class LedgerEntryOut(BaseModel):
+    id: str
+    lot_id: Optional[str] = None
+    bid_id: Optional[str] = None
+    entry_type: str
+    direction: str
+    amount_cents: int
+    balance_after_cents: int
+    hold_total_after_cents: int
+    reference_code: str
+    description: str
+    created_at: str
+
+
+class WalletSummaryOut(BaseModel):
+    credit_limit_cents: int
+    available_cents: int
+    held_cents: int
+    total_equity_cents: int
+    credit_request_status: Optional[str] = None
+    credit_request_cents: Optional[int] = None
+    entries: List[LedgerEntryOut] = Field(default_factory=list)
+
+
+class CreditIncreaseRequest(BaseModel):
+    requested_limit_cents: int = Field(gt=0)
+
+
+class AdminCreditReviewRequest(BaseModel):
+    action: str  # approve | decline
+
+
+class FulfillmentUpdateRequest(BaseModel):
+    fulfillment_stage: str
+    fulfillment_notes: str = Field(default="", max_length=1000)
+
+    @field_validator("fulfillment_stage")
+    @classmethod
+    def validate_stage(cls, value: str) -> str:
+        norm = value.strip().lower()
+        allowed = ("escrow_pending", "escrow_funded", "vault_inspection", "delivered")
+        if norm not in allowed:
+            raise ValueError("Stage must be one of: {}.".format(", ".join(allowed)))
+        return norm
+
+
+class SimulateRequest(BaseModel):
+    action: str = Field(default="start")  # start | stop
+    intensity: str = Field(default="competitive")  # calm | competitive | fierce
+
+
+class RiskAlertOut(BaseModel):
+    id: str
+    lot_id: str
+    lot_number: Optional[str] = None
+    bid_id: Optional[str] = None
+    bidder_handle: Optional[str] = None
+    severity: str
+    risk_score: int
+    rule_code: str
+    summary: str
+    details: Dict[str, Any] = Field(default_factory=dict)
+    status: str
+    reviewed_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class RiskReviewRequest(BaseModel):
+    action: str  # approve | flag
 
 
 # ── Consignor & Admin ─────────────────────────────────────────────────────────

@@ -3,6 +3,8 @@
 import asyncio
 import contextlib
 import logging
+import time
+import uuid
 from typing import AsyncGenerator
 
 from fastapi import FastAPI, Request
@@ -12,7 +14,9 @@ from fastapi.staticfiles import StaticFiles
 from backend.config import IMAGES_DIR, STATIC_DIR, UPLOADS_DIR, get_settings
 from backend.database import dispose_engine, init_schema, utc_now
 from backend.lifecycle import lifecycle_loop
-from backend.routers import admin, admin_db, auth, consignor, dashboard, lots, ws
+from backend.observability import telemetry
+from backend.routers import admin, admin_db, auth, consignor, dashboard, extras, lots, ws
+from backend.simulator import simulator
 
 logging.basicConfig(
     level=logging.INFO,
@@ -41,6 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         yield
     finally:
         stop_event.set()
+        await simulator.stop_all()
         if worker_task is not None:
             worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -52,7 +57,7 @@ def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="LuxeAuctions API",
-        version="1.0.0",
+        version="2.0.0",
         description="Real-time luxury auction house API for fine watches, collector cars, rare art, and heritage jewelry.",
         lifespan=lifespan,
     )
@@ -63,14 +68,27 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
     )
 
     @app.middleware("http")
-    async def security_headers(request: Request, call_next):
+    async def observability_and_security_headers(request: Request, call_next):
+        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        t0 = time.perf_counter()
         response = await call_next(request)
+        duration_ms = (time.perf_counter() - t0) * 1000.0
+        response.headers["X-Request-ID"] = req_id
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if request.url.path != "/metrics":
+            telemetry.record_request(
+                request_id=req_id,
+                method=request.method,
+                path=request.url.path,
+                status_code=response.status_code,
+                duration_ms=duration_ms,
+            )
         return response
 
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
@@ -94,6 +112,7 @@ def create_app() -> FastAPI:
     app.include_router(consignor.router, prefix=prefix)
     app.include_router(admin.router, prefix=prefix)
     app.include_router(admin_db.router)
+    app.include_router(extras.router)
     app.include_router(ws.router)
 
     return app

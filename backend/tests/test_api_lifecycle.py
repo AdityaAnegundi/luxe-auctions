@@ -86,7 +86,8 @@ async def test_full_consignor_to_admin_to_escrow_invoice_lifecycle(client):
     assert invs.status_code == 200
     assert len(invs.json()) == 1
     inv_id = invs.json()[0]["id"]
-    assert invs.json()[0]["buyers_premium_cents"] == 3_800_000
+    # Tiered buyer's premium: 25% on amounts up to $500,000 ($190,000 * 25% = $47,500)
+    assert invs.json()[0]["buyers_premium_cents"] == 4_750_000
 
     forbidden = await client.post("/api/v1/dashboard/invoices/{}/pay-mock".format(inv_id), headers=auth_headers(other))
     assert forbidden.status_code == 403

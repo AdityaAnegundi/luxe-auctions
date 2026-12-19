@@ -13,16 +13,26 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.audit import build_audit_log
+from backend.certificates import issue_certificate_for_lot
 from backend.config import get_settings
 from backend.database import get_session_factory, immediate_write_mode, utc_now
+from backend.escrow_ledger import (
+    ensure_opening_deposit,
+    get_lot_active_hold,
+    record_bid_hold,
+    release_lot_hold,
+)
 from backend.increments import (
     MAX_ALLOWED_BID_CENTS,
+    compute_bid_hold_cents,
     compute_buyers_premium_cents,
     compute_min_next_bid_cents,
     format_usd_cents,
     get_increment_cents,
 )
 from backend.models import Bid, EscrowInvoice, Lot, Notification, ProxyBid, User
+from backend.observability import telemetry
+from backend.risk_engine import evaluate_bid_risk
 from backend.ws_manager import ws_manager
 
 logger = logging.getLogger(__name__)
@@ -234,6 +244,30 @@ async def _place_bid_once(
 
             expected_version = lot.version
             seq = await _next_sequence_no(session, lot_id)
+
+            # Ensure bidder has verified opening deposit & check buying power before locking bid
+            available_cents, _ = await ensure_opening_deposit(session, bidder, now=now)
+            existing_challenger_hold = await get_lot_active_hold(session, bidder.id, lot_id)
+            effective_buying_power = available_cents + existing_challenger_hold
+
+            if previous_leader_id != bidder.id:
+                # Required hold on active bid = 10%; also ensure bid itself doesn't exceed available buying power
+                projected_hold = compute_bid_hold_cents(amount_cents)
+                if amount_cents > effective_buying_power or projected_hold > effective_buying_power:
+                    telemetry.record_bid_outcome("insufficient_power")
+                    raise AuctionError(
+                        402,
+                        "insufficient_buying_power",
+                        "Bid of {} exceeds your available verified buying power of {} (10% refundable hold required: {}). Request a credit increase in your Collector Dashboard.".format(
+                            format_usd_cents(amount_cents),
+                            format_usd_cents(effective_buying_power),
+                            format_usd_cents(projected_hold),
+                        ),
+                        extra={
+                            "available_buying_power_cents": effective_buying_power,
+                            "required_hold_cents": projected_hold,
+                        },
+                    )
 
             created_bids: List[Tuple[Bid, str]] = []
             new_price = lot.current_price_cents
@@ -535,6 +569,65 @@ async def _place_bid_once(
                 await session.rollback()
                 raise _RetryableConflict("Lot version changed concurrently.")
 
+            # 7b. Double-entry escrow hold / release invariants (atomic inside same DB transaction)
+            if price_advanced and new_leader_id:
+                await session.flush()
+                leader_bid_obj = created_bids[-1][0] if created_bids else None
+                target_hold = compute_bid_hold_cents(new_price)
+                if previous_leader_id and new_leader_id != previous_leader_id:
+                    await release_lot_hold(
+                        session,
+                        user_id=previous_leader_id,
+                        lot_id=lot_id,
+                        lot_number=lot.lot_number,
+                        reason="outbid by {}".format(new_leader_handle or "rival bidder"),
+                        now=now,
+                    )
+                    await record_bid_hold(
+                        session,
+                        user=bidder,
+                        lot_id=lot_id,
+                        lot_number=lot.lot_number,
+                        amount_cents=target_hold,
+                        bid_id=leader_bid_obj.id if leader_bid_obj else None,
+                        now=now,
+                    )
+                elif new_leader_id == previous_leader_id:
+                    # Existing leader auto-defended higher: hold only the delta
+                    existing_leader_hold = await get_lot_active_hold(session, new_leader_id, lot_id)
+                    delta_hold = target_hold - existing_leader_hold
+                    if delta_hold > 0:
+                        leader_user = await session.scalar(select(User).where(User.id == new_leader_id))
+                        if leader_user is not None:
+                            await record_bid_hold(
+                                session,
+                                user=leader_user,
+                                lot_id=lot_id,
+                                lot_number=lot.lot_number,
+                                amount_cents=delta_hold,
+                                bid_id=leader_bid_obj.id if leader_bid_obj else None,
+                                now=now,
+                            )
+                else:
+                    await record_bid_hold(
+                        session,
+                        user=bidder,
+                        lot_id=lot_id,
+                        lot_number=lot.lot_number,
+                        amount_cents=target_hold,
+                        bid_id=leader_bid_obj.id if leader_bid_obj else None,
+                        now=now,
+                    )
+
+                # 7c. Deterministic shill-bid & anomaly risk scoring (never blocks bid)
+                await evaluate_bid_risk(
+                    session,
+                    lot=lot,
+                    bid_id=leader_bid_obj.id if leader_bid_obj else None,
+                    bidder_id=bidder.id,
+                    bid_amount_cents=new_price,
+                )
+
             # 8. Outbid notification (only when the lead changed hands)
             outbid_user_id: Optional[str] = None
             outbid_notif_payload: Optional[Dict[str, Any]] = None
@@ -650,6 +743,7 @@ async def place_bid(
                 ip_address=ip_address,
             )
             # Post-commit broadcasts only (skip silent proxy-only raises to preserve secrecy!)
+            telemetry.record_bid_outcome("accepted")
             if not res.idempotent_replay and res.outcome != "proxy_updated":
                 ws_payload = {
                     "current_price_cents": res.current_price_cents,
@@ -681,11 +775,13 @@ async def place_bid(
             if isinstance(exc, OperationalError) and not _is_retryable_db_error(exc):
                 raise
             last_err = exc
+            telemetry.record_lock_retry()
             if attempt < MAX_LOCK_RETRIES - 1:
                 await asyncio.sleep(0.015 * (2 ** attempt) + random.uniform(0.0, 0.02))
             continue
 
     logger.warning("Bid contention exhausted retries for lot %s: %s", lot_id, last_err)
+    telemetry.record_bid_outcome("conflict")
     raise AuctionError(
         409,
         "concurrent_conflict",
@@ -749,14 +845,13 @@ async def close_lot(
                 return None
 
             invoice_number: Optional[str] = None
+            cert_hash: Optional[str] = None
             if sold and winner_id:
                 existing_inv = await session.scalar(
                     select(EscrowInvoice).where(EscrowInvoice.lot_id == lot_id)
                 )
                 if existing_inv is None:
-                    premium = compute_buyers_premium_cents(
-                        lot.current_price_cents, settings.buyers_premium_bps
-                    )
+                    premium = compute_buyers_premium_cents(lot.current_price_cents)
                     shipping = settings.default_shipping_insurance_cents
                     total = lot.current_price_cents + premium + shipping
                     invoice_number = "INV-{}-{}".format(
@@ -773,15 +868,31 @@ async def close_lot(
                         total_cents=total,
                         wire_reference=wire_ref,
                         status="pending_escrow",
+                        fulfillment_stage="escrow_pending",
                         issued_at=now,
                     )
                     session.add(inv)
+                    await session.flush()
+                else:
+                    inv = existing_inv
+                    invoice_number = inv.invoice_number
+
+                cert = await issue_certificate_for_lot(
+                    session,
+                    lot=lot,
+                    winner_id=winner_id,
+                    winner_handle=winner_handle or "Paddle #----",
+                    invoice=inv,
+                    issued_at=now,
+                )
+                cert_hash = cert.cert_hash
+
                 notif = Notification(
                     user_id=winner_id,
                     lot_id=lot_id,
                     type="won",
                     title="Congratulations — You won {}".format(lot.lot_number),
-                    body="Hammer price {} on '{}'. Your escrow invoice {} is ready in your dashboard.".format(
+                    body="Hammer price {} on '{}'. Your escrow invoice {} and SHA-256 certificate are ready in your dashboard.".format(
                         format_usd_cents(lot.current_price_cents),
                         lot.title,
                         invoice_number or "",
@@ -797,8 +908,19 @@ async def close_lot(
                         "type": "won",
                         "title": notif.title,
                         "body": notif.body,
+                        "cert_hash": cert_hash,
                         "created_at": notif.created_at.isoformat(),
                     },
+                )
+            elif lot.high_bidder_id:
+                # Lot closed unsold (below reserve) — refund high bidder's 10% hold!
+                await release_lot_hold(
+                    session,
+                    user_id=lot.high_bidder_id,
+                    lot_id=lot_id,
+                    lot_number=lot.lot_number,
+                    reason="lot closed below reserve",
+                    now=now,
                 )
 
             session.add(
@@ -815,6 +937,7 @@ async def close_lot(
                         "winner_handle": winner_handle,
                         "final_price_cents": lot.current_price_cents,
                         "invoice_number": invoice_number,
+                        "cert_hash": cert_hash,
                     },
                 )
             )
@@ -827,6 +950,7 @@ async def close_lot(
                 "current_price_cents": lot.current_price_cents,
                 "reserve_status": reserve_status_label(lot),
                 "bid_count": lot.bid_count,
+                "cert_hash": cert_hash,
                 "closed_at": now.isoformat(),
             }
 

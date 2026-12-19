@@ -7,6 +7,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Search,
   Sun,
   UserCheck,
   Volume2,
@@ -113,6 +114,17 @@ export function StudioTopBar() {
               Admin / DB
             </Link>
           </nav>
+
+          {/* Command Palette Trigger (Ctrl+K) */}
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event("luxe:open-command-palette"))}
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+            title="Open Command Palette (Ctrl + K)"
+          >
+            <Search className="w-3 h-3 text-[var(--accent-gold)]" />
+            <span>⌘K</span>
+          </button>
 
           {/* Demo Switcher */}
           <div className="relative">
