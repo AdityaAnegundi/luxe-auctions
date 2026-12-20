@@ -13,19 +13,19 @@ interface ModalProps {
 export function Modal({ open, onClose, title, subtitle, wide = false, children }: ModalProps) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-[#161513]/45 backdrop-blur-sm">
       <div
-        className={`glass-hud-strong rounded-xl w-full ${wide ? "max-w-3xl" : "max-w-xl"} max-h-[88vh] flex flex-col border border-[var(--border-gold)]`}
+        className={`bg-[#F8F5EE] w-full ${wide ? "max-w-3xl" : "max-w-xl"} max-h-[88vh] flex flex-col border border-[#D8D0C3]`}
       >
-        <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-start justify-between gap-4">
+        <div className="px-6 py-4 border-b border-[#D8D0C3] flex items-start justify-between gap-4">
           <div>
-            <h2 className="font-serif text-2xl text-[var(--text-primary)] leading-tight">{title}</h2>
-            {subtitle && <p className="text-xs text-[var(--text-muted)] mt-0.5">{subtitle}</p>}
+            <h2 className="font-serif uppercase text-2xl text-[#161513] leading-tight">{title}</h2>
+            {subtitle && <p className="text-xs font-mono text-[#6B655C] mt-0.5">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+            className="w-8 h-8 flex items-center justify-center border border-transparent hover:border-[#D8D0C3] text-[#6B655C] hover:text-[#161513]"
           >
             <X className="w-4 h-4" />
           </button>

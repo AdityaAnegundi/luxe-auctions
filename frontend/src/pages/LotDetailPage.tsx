@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,7 +9,6 @@ import {
   Clock,
   FileText,
   Heart,
-  MapPin,
   Pencil,
   Play,
   Plus,
@@ -28,7 +27,6 @@ import {
   computeBidHoldCents,
   computeTieredBuyersPremium,
   formatCountdown,
-  formatEstimateRange,
   formatRelativeTime,
   formatUsd,
   getIncrementCents,
@@ -36,7 +34,14 @@ import {
 } from "../lib/format";
 import { appendSpatialPin, createSpatialPin } from "../lib/vitrineHelpers";
 import { ResilientSocket, type WsStatus } from "../lib/ws";
-import type { BidEntry, CatalogListResponse, LotDetail, LotSummary, PlaceBidResponse, SpatialAnnotation } from "../lib/types";
+import type {
+  BidEntry,
+  CatalogListResponse,
+  LotDetail,
+  LotSummary,
+  PlaceBidResponse,
+  SpatialAnnotation,
+} from "../lib/types";
 import { useAuth } from "../context/AuthContext";
 import { useCompare } from "../context/CompareContext";
 import { useCurrency } from "../context/CurrencyContext";
@@ -45,21 +50,23 @@ import { useToast } from "../context/ToastContext";
 import { useCountdown } from "../hooks/useCountdown";
 import { VitrineErrorBoundary } from "../components/vitrine/VitrineErrorBoundary";
 import { VitrineHud } from "../components/vitrine/VitrineHud";
+import { MuseumStudioStage } from "../components/vitrine/MuseumStudioStage";
 import { ModelUploadPanel } from "../components/vitrine/ModelUploadModal";
 import { MacroLoupe } from "../components/ui/MacroLoupe";
 import { Modal } from "../components/ui/Modal";
-
-const GlassVitrineCanvas = lazy(() =>
-  import("../components/vitrine/GlassVitrineCanvas").then((m) => ({ default: m.GlassVitrineCanvas })),
-);
 import { ReserveBadge, StatusPill } from "../components/catalog/StatusPill";
 import { BidTrajectoryChart } from "../components/analytics/BidTrajectoryChart";
 import { ValuationCompsPanel } from "../components/analytics/ValuationCompsPanel";
 import { PrivateTreatyDesk } from "../components/treaty/PrivateTreatyDesk";
 
+const GlassVitrineCanvas = lazy(() =>
+  import("../components/vitrine/GlassVitrineCanvas").then((m) => ({ default: m.GlassVitrineCanvas })),
+);
+
+type BelowTab = "gallery" | "valuation" | "history" | "treaty" | "certificate";
+
 export function LotDetailPage() {
   const { lotId } = useParams<{ lotId: string }>();
-  const navigate = useNavigate();
   const { user } = useAuth();
   const { isComparing, toggleCompare } = useCompare();
   const { formatMoney, formatRange, currency } = useCurrency();
@@ -67,21 +74,23 @@ export function LotDetailPage() {
   const { pushToast } = useToast();
 
   const [lot, setLot] = useState<LotDetail | null>(null);
-  const [nextLot, setNextLot] = useState<LotSummary | null>(null);
+  const [catalogLots, setCatalogLots] = useState<LotSummary[]>([]);
   const [bids, setBids] = useState<BidEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [wsStatus, setWsStatus] = useState<WsStatus>("connecting");
 
-  // 3D Glass Vitrine controls
+  // 3D Monolith controls
   const [xray, setXray] = useState(false);
   const [explode, setExplode] = useState(false);
-  const [labels, setLabels] = useState(false);
+  const [labels, setLabels] = useState(true);
   const [autoRotate, setAutoRotate] = useState(true);
   const [resetSignal, setResetSignal] = useState(0);
+  const [bidPulseSignal, setBidPulseSignal] = useState(0);
+  const [heroLoupe, setHeroLoupe] = useState(false);
 
-  // Live Bidding & Proxy Max Desk
+  // Bidding & Proxy Max Desk
   const [bidMode, setBidMode] = useState<"direct" | "proxy">("direct");
   const [customAmount, setCustomAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -94,7 +103,10 @@ export function LotDetailPage() {
   const [simRunning, setSimRunning] = useState(false);
   const [simIntensity, setSimIntensity] = useState<"calm" | "competitive" | "fierce">("competitive");
   const [simBusy, setSimBusy] = useState(false);
-  const [dossierTab, setDossierTab] = useState<"dossier" | "valuation">("dossier");
+
+  // Below-the-fold editorial tabs
+  const [activeTab, setActiveTab] = useState<BelowTab>("gallery");
+  const belowFoldRef = useRef<HTMLElement>(null);
 
   // 3D Authoring (Raycast Spatial Pins + .GLB Asset Uploader)
   const [authorMode, setAuthorMode] = useState(false);
@@ -117,7 +129,10 @@ export function LotDetailPage() {
     setError(null);
     setXray(false);
     setExplode(false);
-    setLabels(false);
+    setAuthorMode(false);
+    setDraftPin(null);
+    setHeroLoupe(false);
+    setAutoRotate(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
     try {
       const [detail, catalog] = await Promise.all([
@@ -126,15 +141,14 @@ export function LotDetailPage() {
       ]);
       setLot(detail);
       setBids(detail.recent_bids);
+      setCatalogLots(catalog.items);
       setServerOffsetMs(Date.parse(detail.server_now) - Date.now());
       setCustomAmount(String(detail.min_next_bid_cents / 100));
-
-      const items = catalog.items;
-      const idx = items.findIndex((i) => i.id === lotId);
-      if (items.length > 1) {
-        setNextLot(items[(idx + 1) % items.length]);
+      setLabels(detail.annotations.length > 0);
+      if (detail.status === "passed") {
+        setActiveTab("treaty");
       } else {
-        setNextLot(null);
+        setActiveTab("gallery");
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load auction lot.");
@@ -222,6 +236,7 @@ export function LotDetailPage() {
           const newHigh = (p.high_bidder_handle as string | null) ?? null;
           const isMineLeading = Boolean(userHandleRef.current && newHigh === userHandleRef.current);
           const minNext = Number(p.min_next_bid_cents ?? 0);
+          setBidPulseSignal((n) => n + 1);
           setLot((prev) =>
             prev
               ? {
@@ -313,10 +328,18 @@ export function LotDetailPage() {
     }
   }, [isFinal10s, remainingSec]);
 
+  const jumpToBelowTab = (tab: BelowTab) => {
+    audioEngine.click();
+    setActiveTab(tab);
+    window.setTimeout(() => {
+      belowFoldRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 40);
+  };
+
   const handleToggleWatch = async () => {
     if (!lot) return;
     if (!user) {
-      pushToast({ tone: "gold", title: "Sign in to watch lots", message: "Use the Demo Switcher at top-right." });
+      pushToast({ tone: "gold", title: "Sign in to watch lots", message: "Use Account switcher at top-right." });
       return;
     }
     audioEngine.unlock();
@@ -334,7 +357,7 @@ export function LotDetailPage() {
   const submitBidAmount = async (amountCents: number, isProxy: boolean) => {
     if (!lot) return;
     if (!user) {
-      pushToast({ tone: "gold", title: "Sign in to bid", message: "Pick a demo collector account in the top bar." });
+      pushToast({ tone: "gold", title: "Sign in to bid", message: "Select a demo collector account in the top bar." });
       return;
     }
     audioEngine.unlock();
@@ -371,6 +394,7 @@ export function LotDetailPage() {
       });
 
       setBids((prev) => prev.filter((b) => b.id !== requestId));
+      setBidPulseSignal((n) => n + 1);
       setLot((prev) =>
         prev
           ? {
@@ -415,10 +439,12 @@ export function LotDetailPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)]">
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F0E8]">
         <div className="text-center space-y-2">
-          <div className="font-serif text-3xl text-[var(--accent-gold-ink)] animate-pulse">Preparing Lot Dossier…</div>
-          <div className="editorial-label text-[var(--text-muted)]">Mounting 3D Glass Vitrine &amp; live socket</div>
+          <div className="font-serif uppercase tracking-[0.08em] text-3xl text-[#161513] animate-pulse">
+            Entering Tadao Ando Gallery…
+          </div>
+          <div className="editorial-label text-[#6B655C]">Mounting Monolith 3D Stage &amp; Live Socket</div>
         </div>
       </div>
     );
@@ -426,57 +452,118 @@ export function LotDetailPage() {
 
   if (error || !lot) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-6 text-center">
-        <h1 className="font-serif text-4xl">{error || "Lot unavailable"}</h1>
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-6 text-center bg-[#F4F0E8]">
+        <h1 className="font-serif uppercase text-4xl text-[#161513]">{error || "Lot unavailable"}</h1>
         <Link
-          to="/"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-[var(--border-gold)] text-[var(--accent-gold-ink)] text-xs uppercase tracking-[0.15em]"
+          to="/catalog"
+          className="inline-flex items-center gap-2 px-5 py-2.5 border border-[#D8D0C3] bg-[#F8F5EE] hover:border-[#9C7B4F] text-[#161513] text-[10.5px] font-mono uppercase tracking-[0.16em]"
         >
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to Lot Map
+          <ArrowLeft className="w-3.5 h-3.5 text-[#9C7B4F]" /> Return to Catalogue
         </Link>
       </div>
     );
   }
 
+  const currentIdx = catalogLots.findIndex((i) => i.id === lot.id);
+  const totalLots = catalogLots.length || 1;
+  const lotPosition = currentIdx >= 0 ? currentIdx + 1 : 1;
+  const prevLot =
+    catalogLots.length > 1
+      ? catalogLots[(currentIdx - 1 + catalogLots.length) % catalogLots.length]
+      : null;
+  const nextLot =
+    catalogLots.length > 1 ? catalogLots[(currentIdx + 1) % catalogLots.length] : null;
+
   const displayPrice = lot.bid_count > 0 ? lot.current_price_cents : lot.starting_price_cents;
   const inc = getIncrementCents(displayPrice);
-  const quickAmounts = [
-    lot.min_next_bid_cents,
-    lot.min_next_bid_cents + inc,
-    lot.min_next_bid_cents + inc * 2,
-    lot.min_next_bid_cents + inc * 4,
-  ];
+  const quickAmounts = [lot.min_next_bid_cents, lot.min_next_bid_cents + inc];
   const bpCalc = computeTieredBuyersPremium(displayPrice);
   const estimatedPremium = bpCalc.totalCents;
   const allInEstimateCents = displayPrice + estimatedPremium;
   const activeHoldCents = computeBidHoldCents(lot.status === "live" ? lot.min_next_bid_cents : displayPrice);
+  const canAuthor = Boolean(user && (user.role === "admin" || lot.is_own_lot));
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] pt-20 animate-editorial-in">
-      {/* PERSISTENT FLOATING "← BACK TO LOT MAP" PILL */}
-      <div className="sticky top-[68px] z-30 pointer-events-none px-4 md:px-10 max-w-[1440px] mx-auto mb-6">
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              audioEngine.mapSwitch();
-              navigate("/");
-            }}
-            className="pointer-events-auto inline-flex items-center gap-2 px-4 py-2 rounded-full glass-hud border border-[var(--border-gold)] text-[10.5px] font-medium uppercase tracking-[0.15em] text-[var(--text-primary)] hover:text-[var(--accent-bordeaux)] transition-colors"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-            Back to Lot Map
-          </button>
+    <div className="min-h-screen bg-[#F4F0E8] text-[#161513] pt-14 animate-editorial-in">
+      {/* FULL-BLEED TADAO ANDO MONOLITH 3D STAGE */}
+      <section className="relative w-full h-[calc(100vh-112px)] min-h-[620px] bg-[#ECE6DB] overflow-hidden">
+        {lot.model_url && !heroLoupe ? (
+          <VitrineErrorBoundary key={`${lot.id}:${lot.model_url}`}>
+            <Suspense
+              fallback={
+                <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[#ECE6DB]">
+                  <div className="font-serif uppercase tracking-[0.06em] text-3xl text-[#161513]">
+                    Illuminating Monolith Stage…
+                  </div>
+                  <div className="editorial-label text-[#6B655C]">Preparing Procedural Concrete &amp; Travertine</div>
+                </div>
+              }
+            >
+              <GlassVitrineCanvas
+                lotKey={lot.id}
+                category={lot.category}
+                variant={lot.model_variant}
+                palette={lot.model_palette}
+                modelUrl={lot.model_url}
+                annotations={lot.annotations}
+                theme={theme}
+                xray={xray}
+                explode={explode}
+                labels={labels}
+                autoRotate={autoRotate && !authorMode}
+                resetSignal={resetSignal}
+                bidPulseSignal={bidPulseSignal}
+                authorMode={authorMode}
+                draftPin={draftPin}
+                onSurfacePick={(pos) => {
+                  audioEngine.click();
+                  setDraftPin(pos);
+                }}
+              />
+            </Suspense>
+          </VitrineErrorBoundary>
+        ) : (
+          <MuseumStudioStage
+            title={lot.title}
+            subtitle={lot.subtitle || lot.maker}
+            category={lot.category}
+            imageUrl={lot.primary_image_url || lot.images[0]?.url || null}
+            annotations={lot.annotations}
+            loupeActive={heroLoupe}
+            onToggleLoupe={() => setHeroLoupe((v) => !v)}
+            bidPulseSignal={bidPulseSignal}
+          />
+        )}
 
-          <div className="pointer-events-auto flex items-center gap-2 flex-wrap justify-end">
+        {/* TOP BAR OVERLAY INSIDE STAGE: BREADCRUMB + SIMULATOR + WS */}
+        <div className="absolute top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+          <div className="pointer-events-auto flex items-center gap-2">
+            <Link
+              to="/catalog"
+              onClick={() => audioEngine.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F8F5EE]/92 backdrop-blur-md border border-[#D8D0C3] hover:border-[#9C7B4F] text-[10px] font-mono uppercase tracking-[0.16em] text-[#161513] transition-colors"
+            >
+              <ArrowLeft className="w-3 h-3 text-[#9C7B4F]" />
+              <span>Catalogue</span>
+            </Link>
+            <Link
+              to="/"
+              onClick={() => audioEngine.mapSwitch()}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F8F5EE]/92 backdrop-blur-md border border-[#D8D0C3] hover:border-[#9C7B4F] text-[10px] font-mono uppercase tracking-[0.16em] text-[#6B655C] hover:text-[#161513] transition-colors"
+            >
+              Salon Map
+            </Link>
+          </div>
+
+          <div className="pointer-events-auto flex items-center gap-2">
             {lot.status === "live" && (
-              <div className="inline-flex items-center gap-1 rounded-full glass-hud p-1 border border-[var(--border-gold)]">
+              <div className="inline-flex items-center gap-1 bg-[#F8F5EE]/92 backdrop-blur-md border border-[#D8D0C3] p-0.5">
                 <select
                   value={simIntensity}
                   onChange={(e) => setSimIntensity(e.target.value as "calm" | "competitive" | "fierce")}
                   disabled={simRunning}
                   aria-label="Simulation intensity"
-                  className="bg-transparent text-[10px] font-mono uppercase pl-2 pr-1 py-1 text-[var(--text-secondary)] outline-none cursor-pointer disabled:opacity-60"
+                  className="bg-transparent text-[9.5px] font-mono uppercase px-2 py-1 text-[#6B655C] outline-none cursor-pointer disabled:opacity-60"
                 >
                   <option value="calm">Calm</option>
                   <option value="competitive">Competitive</option>
@@ -486,10 +573,10 @@ export function LotDetailPage() {
                   type="button"
                   disabled={simBusy}
                   onClick={toggleSimulator}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[10px] font-medium uppercase tracking-[0.13em] transition-colors ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[9.5px] font-mono uppercase tracking-[0.14em] transition-colors ${
                     simRunning
-                      ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB]"
-                      : "bg-[var(--bg-elevated)] text-[var(--accent-gold-ink)] hover:bg-[var(--bg-subtle)]"
+                      ? "bg-[#A82424] text-[#F8F5EE]"
+                      : "bg-[#F4F0E8] text-[#161513] hover:bg-[#9C7B4F] hover:text-[#F8F5EE]"
                   }`}
                 >
                   {simRunning ? (
@@ -498,872 +585,1014 @@ export function LotDetailPage() {
                     </>
                   ) : (
                     <>
-                      <Play className="w-2.5 h-2.5 fill-current" /> Simulate Saleroom
+                      <Play className="w-2.5 h-2.5 fill-current text-[#9C7B4F]" /> Simulate Saleroom
                     </>
                   )}
                 </button>
               </div>
             )}
-            <div className="hidden sm:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full glass-hud text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--text-muted)]">
+            <div className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#F8F5EE]/92 backdrop-blur-md border border-[#D8D0C3] text-[9.5px] font-mono uppercase tracking-[0.14em] text-[#6B655C]">
               {wsStatus === "connected" ? (
-                <Wifi className="w-3 h-3 text-[var(--accent-gold)]" />
+                <Wifi className="w-3 h-3 text-[#9C7B4F]" />
               ) : (
-                <WifiOff className="w-3 h-3 text-[var(--danger-text)]" />
+                <WifiOff className="w-3 h-3 text-[#A82424]" />
               )}
-              <span>{wsStatus === "connected" ? "Live Saleroom Sync" : wsStatus}</span>
+              <span>{wsStatus === "connected" ? "Live Sync" : wsStatus}</span>
             </div>
           </div>
         </div>
-      </div>
 
-      {/* EDITORIAL MASTHEAD (Colewest-inspired serene typography + hairline metadata row) */}
-      <article className="max-w-[1440px] mx-auto px-4 md:px-10 pb-20 space-y-12">
-        <header className="space-y-7">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[var(--accent-gold-ink)]">
-              {lot.lot_number}
-            </span>
-            <span className="text-[var(--text-muted)]">/</span>
-            <span className="editorial-label text-[var(--text-muted)]">{categoryLabel(lot.category)}</span>
-            <span className="text-[var(--text-muted)]">/</span>
-            <span className="font-mono text-[11px] text-[var(--text-muted)]">{lot.year_label}</span>
-            <StatusPill status={lot.status} />
-          </div>
+        {/* FLOATING LEFT EDITORIAL CARD */}
+        <aside className="hidden lg:flex flex-col justify-between absolute left-6 top-16 bottom-20 z-20 w-[336px] xl:w-[360px] bg-[#F8F5EE]/92 backdrop-blur-md border border-[#D8D0C3] p-6 pointer-events-auto overflow-y-auto">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#D8D0C3]">
+              <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#6B655C]">
+                LOT {String(lotPosition).padStart(2, "0")} OF {String(totalLots).padStart(2, "0")} ·{" "}
+                {categoryLabel(lot.category)}
+              </span>
+              <StatusPill status={lot.status} />
+            </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-            <div className="lg:col-span-9">
-              <h1 className="font-serif text-4xl sm:text-6xl lg:text-[68px] font-normal leading-[1.03] tracking-[-0.015em] text-[var(--text-primary)]">
+            <div>
+              <h1 className="font-serif uppercase tracking-[0.03em] text-[28px] xl:text-[32px] leading-[1.08] font-normal text-[#161513]">
                 {lot.title}
               </h1>
-              <p className="text-base md:text-lg text-[var(--text-secondary)] mt-4 max-w-2xl font-light leading-relaxed">
-                {lot.subtitle} — {lot.maker}
+              <p className="text-xs text-[#6B655C] mt-2 leading-relaxed">
+                {lot.subtitle || lot.maker} — {lot.year_label}
+              </p>
+              <p className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#7D6038] mt-2">
+                {lot.vault_location} · {lot.salon_wing}
               </p>
             </div>
-            <div className="lg:col-span-3 flex flex-wrap lg:justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => toggleCompare(lot)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-[10.5px] uppercase tracking-[0.14em] transition-colors ${
-                  isComparing(lot.id)
-                    ? "bg-[var(--accent-gold)] text-[#141416] border-[var(--accent-gold)] font-medium"
-                    : "border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[var(--text-secondary)]"
-                }`}
-              >
-                {isComparing(lot.id) ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                {isComparing(lot.id) ? "Comparing" : "Compare"}
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleWatch}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-full border text-[10.5px] uppercase tracking-[0.14em] transition-colors ${
-                  lot.is_watched
-                    ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
-                    : "border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[var(--text-secondary)]"
-                }`}
-              >
-                <Heart className={`w-3.5 h-3.5 ${lot.is_watched ? "fill-[#DFC89B] text-[#DFC89B]" : ""}`} />
-                {lot.is_watched ? "Saved in Watchlist" : "Watch Lot"}
-              </button>
-            </div>
+
+            <p className="text-xs text-[#3F3B35] leading-relaxed line-clamp-3 border-t border-[#D8D0C3] pt-3">
+              {lot.description}
+            </p>
           </div>
 
-          {/* Hairline Editorial Metadata Row */}
-          <div className="border-y border-[var(--border-subtle)] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)]">
-            <div className="py-4 pr-4">
-              <div className="editorial-label text-[var(--text-muted)]">Lot #</div>
-              <div className="font-mono text-sm mt-1 text-[var(--text-primary)]">{lot.lot_number}</div>
+          <div className="space-y-3 pt-4 border-t border-[#D8D0C3]">
+            <div className="flex items-center justify-between text-[10.5px] font-mono">
+              <span className="uppercase tracking-[0.16em] text-[#6B655C]">Estimate</span>
+              <span className="tabular-nums text-[#161513]">
+                {formatRange(lot.estimate_low_cents, lot.estimate_high_cents)}
+              </span>
             </div>
-            <div className="py-4 px-0 sm:px-5">
-              <div className="editorial-label text-[var(--text-muted)] inline-flex items-center gap-1">
-                <MapPin className="w-3 h-3 text-[var(--accent-gold)]" /> Vault &amp; Wing
+
+            <div className="py-3 border-y border-[#D8D0C3]">
+              <div className="flex items-center justify-between">
+                <span className="editorial-label text-[#6B655C]">
+                  {lot.status === "closed" || lot.status === "sold"
+                    ? "Hammer Price"
+                    : lot.bid_count > 0
+                      ? "Current Bid"
+                      : "Opening Bid"}
+                </span>
+                <span className="text-[10px] font-mono text-[#6B655C]">
+                  {lot.bid_count} {lot.bid_count === 1 ? "bid" : "bids"}
+                </span>
               </div>
-              <div className="text-sm mt-1 text-[var(--text-primary)] font-medium leading-snug">
-                {lot.vault_location}
+              <div className="font-serif text-4xl xl:text-[42px] font-medium tabular-nums text-[#161513] leading-none mt-1.5">
+                {formatMoney(displayPrice)}
               </div>
-              <div className="text-[10.5px] font-mono text-[var(--text-muted)] uppercase mt-0.5">
-                {lot.salon_wing} · {lot.vault_region}
-              </div>
-            </div>
-            <div className="py-4 px-0 sm:px-5">
-              <div className="editorial-label text-[var(--text-muted)]">Reserve Status</div>
-              <div className="mt-1.5">
-                <ReserveBadge status={lot.reserve_status} />
-              </div>
-              <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">
-                Est. {formatEstimateRange(lot.estimate_low_cents, lot.estimate_high_cents)}
-              </div>
-            </div>
-            <div className="py-4 px-0 sm:px-5">
-              <div className="editorial-label text-[var(--text-muted)]">
-                {lot.status === "closed" || lot.status === "sold"
-                  ? "Hammer Price"
-                  : lot.status === "passed"
-                  ? "High Salon Bid"
-                  : lot.bid_count > 0
-                  ? "Live Bid"
-                  : "Opening Bid"}
-              </div>
-              <div className="font-mono text-xl font-medium tabular-nums mt-0.5 text-[var(--text-primary)]">
-                {formatUsd(displayPrice)}
-              </div>
-              <div className="text-[10.5px] font-mono text-[var(--text-muted)]">
-                {lot.bid_count} {lot.bid_count === 1 ? "bid" : "bids"}
-              </div>
-            </div>
-            <div className="py-4 pl-0 sm:pl-5 col-span-2 sm:col-span-1">
-              <div className="editorial-label text-[var(--text-muted)] inline-flex items-center gap-1">
-                <Clock className="w-3 h-3 text-[var(--accent-gold)]" /> Closing Timer
-              </div>
-              <div
-                className={`font-mono text-xl tabular-nums mt-0.5 ${
-                  isFinal30s ? "text-[var(--accent-bordeaux)] font-semibold animate-pulse" : "text-[var(--text-primary)]"
-                }`}
-              >
-                {lot.status === "closed" || lot.status === "passed" || lot.status === "sold"
-                  ? lot.status.toUpperCase()
-                  : formatCountdown(remainingMs)}
-              </div>
-              {lot.extension_count > 0 && (
-                <div className="text-[10px] font-mono uppercase text-[var(--accent-gold-ink)]">
-                  Soft-Close +{lot.extension_count}
+              {currency !== "USD" && (
+                <div className="text-[9.5px] font-mono text-[#6B655C] mt-1">
+                  ≈ {formatUsd(displayPrice)} · Settled in USD
                 </div>
               )}
             </div>
-          </div>
-        </header>
 
-        {/* FULL-WIDTH FRAMED 3D GLASS VITRINE PAIRED WITH LIVE WEBSOCKET BIDDING & PROXY MAX PANEL */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* 3D Glass Vitrine Frame (Lazy-Loaded + WebGL ErrorBoundary) */}
-          <div className="lg:col-span-8 relative rounded-sm border border-[var(--border-subtle)] overflow-hidden min-h-[460px] lg:min-h-[600px] bg-[var(--bg-elevated)]">
-            <VitrineErrorBoundary fallbackImageUrl={lot.primary_image_url} title={lot.title}>
-              <Suspense
-                fallback={
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-3 studio-backdrop animate-pulse">
-                    <div className="font-serif text-3xl text-[var(--accent-gold-ink)]">Loading 3D Glass Vitrine…</div>
-                    <div className="editorial-label text-[var(--text-muted)]">Initializing WebGL shader stage</div>
-                  </div>
-                }
-              >
-                <GlassVitrineCanvas
-                  lotKey={lot.id}
-                  category={lot.category}
-                  variant={lot.model_variant}
-                  palette={lot.model_palette}
-                  modelUrl={lot.model_url}
-                  annotations={lot.annotations}
-                  theme={theme}
-                  xray={xray}
-                  explode={explode}
-                  labels={labels}
-                  autoRotate={autoRotate && !authorMode}
-                  resetSignal={resetSignal}
-                  authorMode={authorMode}
-                  draftPin={draftPin}
-                  onSurfacePick={(pos) => {
-                    audioEngine.click();
-                    setDraftPin(pos);
-                  }}
-                />
-              </Suspense>
-            </VitrineErrorBoundary>
-            <div className="absolute top-4 left-4 z-20 pointer-events-none">
-              <span className="px-3 py-1 rounded-full glass-hud text-[9.5px] font-mono uppercase tracking-[0.16em] text-[var(--accent-gold-ink)]">
-                {authorMode
-                  ? "Author Mode · Click 3D Surface to Place Pin"
-                  : lot.model_url
-                  ? "Custom glTF 2.0 Showcase · Drag to Orbit"
-                  : "Interactive 3D Glass Vitrine · Drag to Orbit"}
+            <div className="flex items-center justify-between gap-2">
+              {lot.status === "passed" ? (
+                <span className="text-[9.5px] font-mono uppercase tracking-[0.16em] text-[#9C7B4F] font-medium">
+                  Private Treaty Eligible
+                </span>
+              ) : (
+                <ReserveBadge status={lot.reserve_status} />
+              )}
+              <span className="inline-flex items-center gap-1 text-[9.5px] font-mono uppercase tracking-[0.14em] text-[#7D6038]">
+                <CheckCircle2 className="w-3 h-3 text-[#9C7B4F]" />
+                Ledger Verified ✓
               </span>
             </div>
+          </div>
+        </aside>
 
-            {authorMode && (user?.role === "admin" || lot.is_own_lot) && (
-              <div className="absolute top-4 right-4 z-30 w-80 max-w-[90vw] glass-hud-strong rounded-sm border border-[var(--border-gold)] p-4 space-y-3 shadow-2xl">
-                <div className="flex items-center justify-between">
-                  <span className="editorial-label text-[var(--accent-gold-ink)]">
-                    Spatial Pin Authoring ({lot.annotations.length}/12)
-                  </span>
+        {/* FLOATING RIGHT BID CONSOLE */}
+        <aside
+          className={`hidden lg:flex flex-col justify-between absolute right-6 top-16 bottom-20 z-20 w-[336px] xl:w-[360px] bg-[#F8F5EE]/92 backdrop-blur-md border p-6 pointer-events-auto overflow-y-auto ${
+            softCloseFlash ? "animate-soft-close" : "border-[#D8D0C3]"
+          }`}
+        >
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#D8D0C3]">
+              <div>
+                <div className="editorial-label text-[#6B655C]">
+                  {lot.status === "live" ? "Next Bid" : "Lot Standing"}
+                </div>
+                <div className="font-mono text-xl font-medium tabular-nums text-[#161513] mt-0.5">
+                  {lot.status === "live"
+                    ? formatMoney(lot.min_next_bid_cents)
+                    : formatMoney(displayPrice)}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="editorial-label text-[#6B655C] inline-flex items-center gap-1">
+                  <Clock className="w-3 h-3 text-[#9C7B4F]" /> Clock
+                </div>
+                <div
+                  className={`font-mono text-sm tabular-nums mt-0.5 ${
+                    isFinal30s ? "text-[#A82424] font-semibold animate-pulse" : "text-[#161513]"
+                  }`}
+                >
+                  {lot.status === "closed" || lot.status === "passed" || lot.status === "sold"
+                    ? lot.status.toUpperCase()
+                    : formatCountdown(remainingMs)}
+                </div>
+                {lot.extension_count > 0 && (
+                  <div className="text-[9px] font-mono uppercase text-[#A82424]">
+                    Soft-Close +{lot.extension_count}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {lot.my_proxy_max_cents && lot.status === "live" && (
+              <div className="flex items-center justify-between text-[11px] px-3 py-2 bg-[#F4F0E8] border border-[#9C7B4F]">
+                <span className="inline-flex items-center gap-1.5 font-mono uppercase text-[#7D6038]">
+                  <Sparkles className="w-3 h-3 text-[#9C7B4F]" /> Proxy Max
+                </span>
+                <span className="font-mono font-medium text-[#161513]">
+                  {formatUsd(lot.my_proxy_max_cents)}
+                </span>
+              </div>
+            )}
+
+            {lot.status === "live" ? (
+              <div className="space-y-3">
+                {/* Quick Increment Buttons (2 clean 1px bordered options) */}
+                <div className="grid grid-cols-2 gap-2">
+                  {quickAmounts.map((amt, idx) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      disabled={submitting || lot.is_own_lot}
+                      onClick={() => submitBidAmount(amt, false)}
+                      className="py-2 px-2 border border-[#D8D0C3] bg-[#F4F0E8] hover:border-[#9C7B4F] hover:bg-[#EAE3D6]/60 font-mono text-xs tabular-nums text-[#161513] transition-colors disabled:opacity-45"
+                    >
+                      {formatUsd(amt)}
+                      <span className="block text-[8.5px] uppercase tracking-[0.14em] text-[#6B655C] mt-0.5">
+                        {idx === 0 ? "Min Next" : "+1 Step"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {/* Direct / Proxy Toggle */}
+                <div className="grid grid-cols-2 border border-[#D8D0C3] bg-[#F4F0E8]">
                   <button
                     type="button"
                     onClick={() => {
-                      setAuthorMode(false);
-                      setDraftPin(null);
-                      setEditingPinId(null);
+                      audioEngine.click();
+                      setBidMode("direct");
                     }}
-                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    className={`py-1.5 text-[10px] font-mono uppercase tracking-[0.16em] transition-colors ${
+                      bidMode === "direct"
+                        ? "bg-[#9C7B4F] text-[#F8F5EE]"
+                        : "text-[#6B655C] hover:text-[#161513]"
+                    }`}
                   >
-                    <X className="w-3.5 h-3.5" />
+                    Direct Bid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioEngine.click();
+                      setBidMode("proxy");
+                    }}
+                    className={`py-1.5 text-[10px] font-mono uppercase tracking-[0.16em] transition-colors ${
+                      bidMode === "proxy"
+                        ? "bg-[#9C7B4F] text-[#F8F5EE]"
+                        : "text-[#6B655C] hover:text-[#161513]"
+                    }`}
+                  >
+                    Proxy Bid
                   </button>
                 </div>
 
-                {draftPin ? (
-                  <div className="space-y-2 p-2.5 rounded-sm bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                    <div className="font-mono text-[10px] text-[var(--accent-gold-ink)]">
-                      Hit Coords: [{draftPin.join(", ")}]
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const cents = parseDollarsToCents(customAmount);
+                    if (!cents) {
+                      setBidError("Enter a valid dollar amount.");
+                      return;
+                    }
+                    submitBidAmount(cents, bidMode === "proxy");
+                  }}
+                  className="space-y-2.5"
+                >
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-[#9C7B4F]">
+                      USD $
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={customAmount}
+                      onChange={(e) => setCustomAmount(e.target.value)}
+                      placeholder={String(lot.min_next_bid_cents / 100)}
+                      className="w-full pl-14 pr-3 py-2.5 editorial-input font-mono text-sm tabular-nums"
+                    />
+                  </div>
+
+                  {bidErrorCode === "mfa_step_up_required" && (
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Enter 6-digit MFA code"
+                      value={mfaCode}
+                      onChange={(e) => setMfaCode(e.target.value)}
+                      className="w-full px-3 py-2 editorial-input font-mono text-xs tracking-[0.2em]"
+                    />
+                  )}
+
+                  {bidError && (
+                    <div className="text-[11px] px-3 py-2 bg-[#A82424]/10 text-[#A82424] border border-[#A82424]/35 space-y-1">
+                      <div>{bidError}</div>
+                      {bidErrorCode === "insufficient_buying_power" && (
+                        <Link
+                          to="/dashboard?tab=wallet"
+                          className="inline-block underline font-medium text-[#161513]"
+                        >
+                          Request Credit Increase in Vault →
+                        </Link>
+                      )}
                     </div>
-                    <input
-                      type="text"
-                      placeholder="Callout title (e.g., Enamel Bezel)"
-                      value={pinLabel}
-                      onChange={(e) => setPinLabel(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-sm editorial-input text-xs"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Specialist observation…"
-                      value={pinDetail}
-                      onChange={(e) => setPinDetail(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-sm editorial-input text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!pinLabel.trim()) return;
-                        const next = createSpatialPin(pinLabel, pinDetail, draftPin);
-                        const res = appendSpatialPin(lot.annotations, next);
-                        if (res.limitReached) {
-                          pushToast({ tone: "danger", title: "Max 12 pins allowed" });
-                          return;
-                        }
-                        setLot({ ...lot, annotations: res.pins });
-                        setLabels(true);
-                        setDraftPin(null);
-                        setPinLabel("");
-                        setPinDetail("");
-                      }}
-                      className="w-full py-1.5 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] text-[10.5px] font-mono uppercase tracking-wider"
-                    >
-                      Drop Pin on Surface
-                    </button>
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-[var(--text-muted)] italic">
-                    Click anywhere on the 3D artifact surface to capture local coordinates.
-                  </div>
-                )}
+                  )}
 
-                {lot.annotations.length > 0 && (
-                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                    {lot.annotations.map((ann: SpatialAnnotation, idx: number) =>
-                      editingPinId === ann.id ? (
-                        <div
-                          key={ann.id}
-                          className="p-2 rounded bg-[var(--bg-subtle)] border border-[var(--border-gold)] space-y-1.5"
-                        >
-                          <input
-                            type="text"
-                            value={editPinLabel}
-                            onChange={(e) => setEditPinLabel(e.target.value)}
-                            placeholder="Pin title"
-                            className="w-full px-2 py-1 rounded-sm editorial-input text-[11px]"
-                          />
-                          <input
-                            type="text"
-                            value={editPinDetail}
-                            onChange={(e) => setEditPinDetail(e.target.value)}
-                            placeholder="Observation…"
-                            className="w-full px-2 py-1 rounded-sm editorial-input text-[11px]"
-                          />
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!editPinLabel.trim()) return;
-                                setLot({
-                                  ...lot,
-                                  annotations: lot.annotations.map((p) =>
-                                    p.id === ann.id
-                                      ? { ...p, label: editPinLabel.trim(), detail: editPinDetail.trim() }
-                                      : p,
-                                  ),
-                                });
-                                setEditingPinId(null);
-                              }}
-                              className="flex-1 py-1 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] text-[10px] font-mono uppercase"
-                            >
-                              Update
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingPinId(null)}
-                              className="px-2 py-1 rounded-sm border border-[var(--border-subtle)] text-[10px] font-mono uppercase text-[var(--text-muted)]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div
-                          key={ann.id}
-                          className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)]"
-                        >
-                          <span className="truncate">
-                            <span className="font-mono text-[var(--accent-gold-ink)] mr-1">
-                              {String(idx + 1).padStart(2, "0")}
-                            </span>
-                            {ann.label}
-                          </span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingPinId(ann.id);
-                                setEditPinLabel(ann.label);
-                                setEditPinDetail(ann.detail);
-                              }}
-                              className="text-[var(--accent-gold-ink)] hover:opacity-75"
-                              title="Edit pin"
-                            >
-                              <Pencil className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (editingPinId === ann.id) setEditingPinId(null);
-                                setLot({
-                                  ...lot,
-                                  annotations: lot.annotations.filter((p) => p.id !== ann.id),
-                                });
-                              }}
-                              className="text-[var(--danger-text)] hover:opacity-75"
-                              title="Delete pin"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
-                      ),
-                    )}
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 pt-1 border-t border-[var(--border-subtle)]">
                   <button
-                    type="button"
-                    disabled={savingPins}
-                    onClick={async () => {
-                      setSavingPins(true);
-                      try {
-                        const res = await apiRequest<{ annotations: SpatialAnnotation[] }>(
-                          `/api/v1/lots/${lot.id}/annotations`,
-                          {
-                            method: "PUT",
-                            body: JSON.stringify({ annotations: lot.annotations }),
-                          },
-                        );
-                        setLot({ ...lot, annotations: res.annotations });
-                        audioEngine.bidChime(true);
-                        pushToast({ tone: "gold", title: "Spatial Pins Persisted" });
-                      } catch (err) {
-                        pushToast({
-                          tone: "danger",
-                          title: "Save Failed",
-                          message: err instanceof ApiError ? err.message : undefined,
-                        });
-                      } finally {
-                        setSavingPins(false);
-                      }
-                    }}
-                    className="flex-1 py-1.5 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] border border-[var(--accent-gold)] text-[10px] font-mono uppercase tracking-wider disabled:opacity-50"
+                    type="submit"
+                    disabled={submitting || lot.is_own_lot}
+                    className="w-full py-3 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-[11px] font-mono font-medium uppercase tracking-[0.2em] transition-colors disabled:opacity-45"
                   >
-                    {savingPins ? "Saving…" : "Save Pins"}
+                    {lot.is_own_lot
+                      ? "Your Consigned Lot"
+                      : !user
+                        ? "Sign In to Place Bid"
+                        : submitting
+                          ? "Confirming Bid…"
+                          : bidMode === "proxy"
+                            ? "Set Proxy Ceiling"
+                            : "Place Bid"}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setModelModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-sm border border-[var(--border-gold)] text-[var(--accent-gold-ink)] text-[10px] font-mono uppercase"
-                  >
-                    <Box className="w-3 h-3" /> .GLB
-                  </button>
+                </form>
+              </div>
+            ) : lot.status === "passed" ? (
+              <div className="space-y-3 border border-[#D8D0C3] bg-[#F4F0E8] p-4">
+                <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-[#9C7B4F]">
+                  Passed Below Reserve · Private Treaty Open
                 </div>
+                <p className="text-xs text-[#3F3B35] leading-relaxed">
+                  Acquire this piece privately via an escrow-backed offer to the consignor.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => jumpToBelowTab("treaty")}
+                  className="w-full py-2.5 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-[10.5px] font-mono uppercase tracking-[0.18em] transition-colors"
+                >
+                  Open Private Treaty Desk
+                </button>
+              </div>
+            ) : (
+              <div className="border border-[#D8D0C3] bg-[#F4F0E8] p-4 space-y-3 text-xs text-[#3F3B35] leading-relaxed">
+                <p>
+                  {lot.status === "upcoming"
+                    ? "Exhibition preview — inspect this work on the monolith prior to opening gavel."
+                    : lot.status === "sold"
+                      ? `Settled via Private Treaty${lot.winner_handle ? ` to ${lot.winner_handle}` : ""} at ${formatMoney(lot.current_price_cents)}.`
+                      : lot.winner_handle
+                        ? `Auction closed — hammered sold to ${lot.winner_handle} at ${formatUsd(lot.current_price_cents)}.`
+                        : "Auction closed — reserve not met."}
+                </p>
+                {lot.cert_hash && (
+                  <Link
+                    to={`/verify/${lot.cert_hash}`}
+                    onClick={() => audioEngine.click()}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-[10px] font-mono uppercase tracking-[0.16em] transition-colors"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Verify SHA-256 Certificate
+                  </Link>
+                )}
               </div>
             )}
+          </div>
 
-            <div className="absolute bottom-4 left-4 right-4 z-20 flex justify-center pointer-events-none">
-              <div className="pointer-events-auto">
-                <VitrineHud
-                  xray={xray}
-                  explode={explode}
-                  labels={labels}
-                  autoRotate={autoRotate}
-                  canAuthor={Boolean(user && (user.role === "admin" || lot.is_own_lot))}
-                  authorMode={authorMode}
-                  onToggleXray={() => setXray((v) => !v)}
-                  onToggleExplode={() => setExplode((v) => !v)}
-                  onToggleLabels={() => setLabels((v) => !v)}
-                  onToggleAutoRotate={() => setAutoRotate((v) => !v)}
-                  onResetCamera={() => setResetSignal((n) => n + 1)}
-                  onToggleAuthor={() => {
-                    setAuthorMode((v) => !v);
+          <div className="space-y-3 pt-4 border-t border-[#D8D0C3]">
+            <div className="space-y-1.5 text-[10.5px] font-mono text-[#6B655C]">
+              <div className="flex justify-between">
+                <span>Buyer&apos;s Premium (25/20/15%)</span>
+                <span className="text-[#161513]">+{formatMoney(estimatedPremium)}</span>
+              </div>
+              <div className="flex justify-between font-medium text-[#161513]">
+                <span>All-In Estimate</span>
+                <span>{formatMoney(allInEstimateCents)}</span>
+              </div>
+              {lot.status === "live" && (
+                <div className="flex justify-between">
+                  <span>10% Escrow Bid Hold</span>
+                  <span className="text-[#7D6038]">{formatMoney(activeHoldCents)}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-2.5 border-t border-[#D8D0C3] flex flex-wrap items-center justify-between gap-2 text-[9.5px] font-mono uppercase tracking-[0.14em]">
+              {lot.cert_hash ? (
+                <Link
+                  to={`/verify/${lot.cert_hash}`}
+                  className="text-[#7D6038] hover:text-[#161513] underline"
+                >
+                  Audit Trail · Verify Hash
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => jumpToBelowTab("certificate")}
+                  className="text-[#7D6038] hover:text-[#161513] underline"
+                >
+                  Audit Trail · Verify Hash
+                </button>
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleCompare(lot)}
+                  className={`inline-flex items-center gap-1 px-2 py-1 border transition-colors ${
+                    isComparing(lot.id)
+                      ? "bg-[#9C7B4F] border-[#9C7B4F] text-[#F8F5EE]"
+                      : "border-[#D8D0C3] text-[#161513] hover:border-[#9C7B4F]"
+                  }`}
+                >
+                  {isComparing(lot.id) ? <Check className="w-2.5 h-2.5" /> : <Plus className="w-2.5 h-2.5" />}
+                  <span>Compare</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => jumpToBelowTab("gallery")}
+                  className="text-[#161513] hover:text-[#9C7B4F] underline"
+                >
+                  3× Loupe Gallery
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* AUTHOR PINS INLINE POPOVER (Admin / Owning Consignor) */}
+        {authorMode && canAuthor && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 w-80 max-w-[92vw] bg-[#F8F5EE]/96 backdrop-blur-md border border-[#9C7B4F] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="editorial-label text-[#7D6038]">
+                Spatial Pin Authoring ({lot.annotations.length}/12)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthorMode(false);
+                  setDraftPin(null);
+                  setEditingPinId(null);
+                }}
+                className="p-1 text-[#6B655C] hover:text-[#161513]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {draftPin ? (
+              <div className="space-y-2 p-2.5 bg-[#F4F0E8] border border-[#D8D0C3]">
+                <div className="font-mono text-[10px] text-[#7D6038]">
+                  Hit Coords: [{draftPin.join(", ")}]
+                </div>
+                <input
+                  type="text"
+                  placeholder="Callout title (e.g., Enamel Bezel)"
+                  value={pinLabel}
+                  onChange={(e) => setPinLabel(e.target.value)}
+                  className="w-full px-2.5 py-1.5 editorial-input text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Specialist observation…"
+                  value={pinDetail}
+                  onChange={(e) => setPinDetail(e.target.value)}
+                  className="w-full px-2.5 py-1.5 editorial-input text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!pinLabel.trim()) return;
+                    const next = createSpatialPin(pinLabel, pinDetail, draftPin);
+                    const res = appendSpatialPin(lot.annotations, next);
+                    if (res.limitReached) {
+                      pushToast({ tone: "danger", title: "Max 12 pins allowed" });
+                      return;
+                    }
+                    setLot({ ...lot, annotations: res.pins });
                     setLabels(true);
                     setDraftPin(null);
-                    setEditingPinId(null);
+                    setPinLabel("");
+                    setPinDetail("");
                   }}
-                />
+                  className="w-full py-1.5 bg-[#9C7B4F] text-[#F8F5EE] text-[10px] font-mono uppercase tracking-wider"
+                >
+                  Drop Pin on Surface
+                </button>
               </div>
+            ) : (
+              <div className="text-[11px] text-[#6B655C] italic">
+                Click anywhere on the 3D artifact surface to capture local coordinates.
+              </div>
+            )}
+
+            {lot.annotations.length > 0 && (
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                {lot.annotations.map((ann: SpatialAnnotation, idx: number) =>
+                  editingPinId === ann.id ? (
+                    <div key={ann.id} className="p-2 bg-[#F4F0E8] border border-[#9C7B4F] space-y-1.5">
+                      <input
+                        type="text"
+                        value={editPinLabel}
+                        onChange={(e) => setEditPinLabel(e.target.value)}
+                        placeholder="Pin title"
+                        className="w-full px-2 py-1 editorial-input text-[11px]"
+                      />
+                      <input
+                        type="text"
+                        value={editPinDetail}
+                        onChange={(e) => setEditPinDetail(e.target.value)}
+                        placeholder="Observation…"
+                        className="w-full px-2 py-1 editorial-input text-[11px]"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!editPinLabel.trim()) return;
+                            setLot({
+                              ...lot,
+                              annotations: lot.annotations.map((p) =>
+                                p.id === ann.id
+                                  ? { ...p, label: editPinLabel.trim(), detail: editPinDetail.trim() }
+                                  : p,
+                              ),
+                            });
+                            setEditingPinId(null);
+                          }}
+                          className="flex-1 py-1 bg-[#9C7B4F] text-[#F8F5EE] text-[10px] font-mono uppercase"
+                        >
+                          Update
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPinId(null)}
+                          className="px-2 py-1 border border-[#D8D0C3] text-[10px] font-mono uppercase text-[#6B655C]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      key={ann.id}
+                      className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 bg-[#F4F0E8] border border-[#D8D0C3]"
+                    >
+                      <span className="truncate">
+                        <span className="font-mono text-[#7D6038] mr-1">
+                          {String(idx + 1).padStart(2, "0")}
+                        </span>
+                        {ann.label}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPinId(ann.id);
+                            setEditPinLabel(ann.label);
+                            setEditPinDetail(ann.detail);
+                          }}
+                          className="text-[#7D6038] hover:text-[#161513]"
+                          title="Edit pin"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingPinId === ann.id) setEditingPinId(null);
+                            setLot({
+                              ...lot,
+                              annotations: lot.annotations.filter((p) => p.id !== ann.id),
+                            });
+                          }}
+                          className="text-[#A82424]"
+                          title="Delete pin"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 pt-2 border-t border-[#D8D0C3]">
+              <button
+                type="button"
+                disabled={savingPins}
+                onClick={async () => {
+                  setSavingPins(true);
+                  try {
+                    const res = await apiRequest<{ annotations: SpatialAnnotation[] }>(
+                      `/api/v1/lots/${lot.id}/annotations`,
+                      {
+                        method: "PUT",
+                        body: JSON.stringify({ annotations: lot.annotations }),
+                      },
+                    );
+                    setLot({ ...lot, annotations: res.annotations });
+                    audioEngine.bidChime(true);
+                    pushToast({ tone: "gold", title: "Spatial Pins Persisted" });
+                  } catch (err) {
+                    pushToast({
+                      tone: "danger",
+                      title: "Save Failed",
+                      message: err instanceof ApiError ? err.message : undefined,
+                    });
+                  } finally {
+                    setSavingPins(false);
+                  }
+                }}
+                className="flex-1 py-1.5 bg-[#9C7B4F] text-[#F8F5EE] text-[10px] font-mono uppercase tracking-wider disabled:opacity-50"
+              >
+                {savingPins ? "Saving…" : "Save Pins"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setModelModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#D8D0C3] hover:border-[#9C7B4F] text-[#161513] text-[10px] font-mono uppercase"
+              >
+                <Box className="w-3 h-3 text-[#9C7B4F]" /> .GLB
+              </button>
             </div>
           </div>
+        )}
 
-          {/* Side-by-Side Live WebSocket Bidding & Proxy Max Panel */}
-          <aside className="lg:col-span-4 flex flex-col gap-5">
-            <div
-              className={`rounded-sm border bg-[var(--bg-elevated)] p-6 space-y-5 flex-1 flex flex-col justify-between ${
-                softCloseFlash ? "border-[var(--accent-gold)] animate-soft-close" : "border-[var(--border-subtle)]"
-              }`}
+        {/* BOTTOM CENTERED FLOATING 3D CONTROLS PILL */}
+        <div className="absolute bottom-4 left-4 right-4 z-20 flex justify-center pointer-events-none">
+          <div className="pointer-events-auto">
+            <VitrineHud
+              hasGlb={Boolean(lot.model_url)}
+              xray={xray}
+              explode={explode}
+              autoRotate={autoRotate}
+              loupeActive={heroLoupe}
+              canAuthor={canAuthor}
+              authorMode={authorMode}
+              onToggleOrbit={() => {
+                if (heroLoupe) {
+                  setHeroLoupe(false);
+                  setAutoRotate(true);
+                  setResetSignal((n) => n + 1);
+                } else {
+                  setAutoRotate((v) => !v);
+                }
+              }}
+              onToggleExplode={() => {
+                setHeroLoupe(false);
+                setExplode((v) => !v);
+              }}
+              onToggleXray={() => {
+                setHeroLoupe(false);
+                setXray((v) => !v);
+              }}
+              onOpenLoupe={() => {
+                setHeroLoupe((v) => {
+                  const next = !v;
+                  if (next) setAuthorMode(false);
+                  return next;
+                });
+              }}
+              onToggleAuthor={() => {
+                if (!lot.model_url) return;
+                setAuthorMode((v) => !v);
+                setLabels(true);
+                setDraftPin(null);
+                setEditingPinId(null);
+              }}
+              onOpenModelModal={() => setModelModalOpen(true)}
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* MOBILE / TABLET COMPACT SUMMARY & BID CONSOLE (below 3D stage on < lg screens) */}
+      <section className="lg:hidden border-t border-[#D8D0C3] bg-[#F8F5EE] p-5 space-y-5">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-[#6B655C]">
+              LOT {String(lotPosition).padStart(2, "0")} OF {String(totalLots).padStart(2, "0")} · {lot.lot_number}
+            </div>
+            <h1 className="font-serif uppercase text-3xl text-[#161513] mt-1">{lot.title}</h1>
+          </div>
+          <StatusPill status={lot.status} />
+        </div>
+        <div className="grid grid-cols-2 gap-3 border-y border-[#D8D0C3] py-3">
+          <div>
+            <div className="editorial-label text-[#6B655C]">Current Bid</div>
+            <div className="font-serif text-3xl tabular-nums text-[#161513]">
+              {formatMoney(displayPrice)}
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="editorial-label text-[#6B655C]">Closing</div>
+            <div className="font-mono text-lg tabular-nums text-[#161513]">
+              {lot.status === "live" ? formatCountdown(remainingMs) : lot.status.toUpperCase()}
+            </div>
+          </div>
+        </div>
+        {lot.status === "live" && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={submitting || lot.is_own_lot}
+              onClick={() => submitBidAmount(lot.min_next_bid_cents, false)}
+              className="flex-1 py-3 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-xs font-mono uppercase tracking-[0.18em]"
             >
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
-                  <div>
-                    <div className="editorial-label text-[var(--text-muted)]">
-                      {lot.status === "closed" || lot.status === "sold"
-                        ? "Hammer Result"
-                        : lot.status === "passed"
-                        ? "Private Treaty Eligible"
-                        : lot.bid_count > 0
-                        ? "Current High Bid"
-                        : "Opening Bid"}
-                    </div>
-                    <div className="font-mono text-3xl font-medium tabular-nums mt-1 text-[var(--text-primary)]">
-                      {formatMoney(displayPrice)}
-                    </div>
-                    {currency !== "USD" && (
-                      <div className="text-[9.5px] font-mono text-[var(--text-muted)]">
-                        ≈ {formatUsd(displayPrice)} · Settled in USD
-                      </div>
-                    )}
-                  </div>
-                  <div className="text-right">
-                    <div className="editorial-label text-[var(--text-muted)]">
-                      {lot.status === "closed" || lot.status === "sold" ? "Winner" : "Leading"}
-                    </div>
-                    <div className="font-mono text-xs mt-1.5 inline-flex items-center gap-1 text-[var(--text-primary)]">
-                      {(lot.you_are_leading || lot.you_won) && (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
-                      )}
-                      {lot.status === "closed" || lot.status === "sold"
-                        ? lot.winner_handle || "Unsold"
-                        : lot.status === "passed"
-                        ? "Passed (Open)"
-                        : lot.high_bidder_handle || "—"}
-                    </div>
-                  </div>
-                </div>
+              Place Bid · {formatMoney(lot.min_next_bid_cents)}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleCompare(lot)}
+              className="px-3 py-3 border border-[#D8D0C3] text-xs font-mono uppercase"
+            >
+              {isComparing(lot.id) ? "Comparing ✓" : "+ Compare"}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleWatch}
+              className="px-3 py-3 border border-[#D8D0C3]"
+              title="Watch lot"
+            >
+              <Heart className={`w-4 h-4 ${lot.is_watched ? "fill-[#9C7B4F] text-[#9C7B4F]" : ""}`} />
+            </button>
+          </div>
+        )}
+      </section>
 
-                {lot.my_proxy_max_cents && lot.status === "live" && (
-                  <div className="flex items-center justify-between text-xs px-3.5 py-2.5 rounded-sm bg-[var(--accent-bordeaux)]/10 border border-[var(--border-gold)]">
-                    <span className="inline-flex items-center gap-1.5 text-[var(--accent-gold-ink)]">
-                      <Sparkles className="w-3.5 h-3.5" /> Active Proxy Max
-                    </span>
-                    <span className="font-mono font-medium text-[var(--accent-bordeaux)]">
-                      {formatUsd(lot.my_proxy_max_cents)}
-                    </span>
-                  </div>
-                )}
-
-                {lot.status === "live" ? (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 p-1 rounded-sm bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          audioEngine.click();
-                          setBidMode("direct");
-                        }}
-                        className={`py-2 rounded-sm text-[10.5px] uppercase tracking-[0.14em] transition-colors ${
-                          bidMode === "direct"
-                            ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] font-medium"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        Direct Bid
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          audioEngine.click();
-                          setBidMode("proxy");
-                        }}
-                        className={`py-2 rounded-sm text-[10.5px] uppercase tracking-[0.14em] transition-colors ${
-                          bidMode === "proxy"
-                            ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] font-medium"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        Proxy Max
-                      </button>
-                    </div>
-
-                    {bidMode === "direct" && (
-                      <div className="grid grid-cols-2 gap-2">
-                        {quickAmounts.map((amt, idx) => (
-                          <button
-                            key={amt}
-                            type="button"
-                            disabled={submitting || lot.is_own_lot}
-                            onClick={() => submitBidAmount(amt, false)}
-                            className="py-2.5 rounded-sm border border-[var(--border-subtle)] hover:border-[var(--border-gold)] hover:bg-[var(--bg-subtle)] font-mono text-xs tabular-nums transition-colors disabled:opacity-45"
-                          >
-                            {formatUsd(amt)}
-                            {idx === 0 && (
-                              <span className="block text-[9px] font-sans uppercase text-[var(--accent-gold-ink)] mt-0.5">
-                                Min Increment
-                              </span>
-                            )}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const cents = parseDollarsToCents(customAmount);
-                        if (!cents) {
-                          setBidError("Enter a valid dollar amount.");
-                          return;
-                        }
-                        submitBidAmount(cents, bidMode === "proxy");
-                      }}
-                      className="space-y-3"
-                    >
-                      <div className="relative">
-                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm text-[var(--accent-gold-ink)]">
-                          $
-                        </span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={customAmount}
-                          onChange={(e) => setCustomAmount(e.target.value)}
-                          placeholder={String(lot.min_next_bid_cents / 100)}
-                          className="w-full pl-8 pr-4 py-3 rounded-sm editorial-input font-mono text-sm tabular-nums"
-                        />
-                      </div>
-
-                      {bidErrorCode === "mfa_step_up_required" && (
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          placeholder="Enter 6-digit MFA code"
-                          value={mfaCode}
-                          onChange={(e) => setMfaCode(e.target.value)}
-                          className="w-full px-3 py-1.5 rounded-sm editorial-input font-mono text-xs tracking-[0.2em]"
-                        />
-                      )}
-                      {bidError && (
-                        <div className="text-[11px] rounded-sm px-3 py-2 bg-[var(--danger-bg)] text-[var(--danger-text)] border border-[var(--danger-border)] space-y-1.5">
-                          <div>{bidError}</div>
-                          {bidErrorCode === "insufficient_buying_power" && (
-                            <Link
-                              to="/dashboard?tab=wallet"
-                              className="inline-block underline font-medium text-[var(--accent-bordeaux)]"
-                            >
-                              Request Credit Increase in Wallet →
-                            </Link>
-                          )}
-                        </div>
-                      )}
-
-                      <button
-                        type="submit"
-                        disabled={submitting || lot.is_own_lot}
-                        className="w-full py-3.5 rounded-sm bg-[var(--accent-bordeaux)] hover:bg-[var(--accent-bordeaux-hover)] text-[#F6F2EB] text-xs font-medium uppercase tracking-[0.16em] border border-[var(--accent-gold)]/55 transition-colors disabled:opacity-45"
-                      >
-                        {lot.is_own_lot
-                          ? "Your Consigned Lot"
-                          : !user
-                            ? "Sign In to Bid"
-                            : submitting
-                              ? "Confirming Bid…"
-                              : bidMode === "proxy"
-                                ? "Set Proxy Maximum"
-                                : "Place Live Bid"}
-                      </button>
-                    </form>
-                  </div>
-                ) : lot.status === "passed" ? (
-                  <PrivateTreatyDesk
-                    lotId={lot.id}
-                    lotStatus={lot.status}
-                    allowSubmit
-                    defaultOfferCents={Math.round(lot.estimate_low_cents * 0.9)}
-                    onSettled={loadLot}
-                  />
-                ) : (
-                  <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 text-sm text-[var(--text-secondary)] leading-relaxed space-y-3">
-                    <p>
-                      {lot.status === "upcoming"
-                        ? "Preview mode — inspect this piece inside the 3D Glass Vitrine before bidding opens. Add it to your watchlist for live opening alerts."
-                        : lot.status === "sold"
-                        ? `Settled via Private Treaty${lot.winner_handle ? ` to ${lot.winner_handle}` : ""} at ${formatMoney(lot.current_price_cents)}.`
-                        : lot.winner_handle
-                          ? `Auction closed — hammered sold to ${lot.winner_handle} at ${formatUsd(lot.current_price_cents)}.`
-                          : "Auction closed — lot did not meet confidential reserve."}
-                    </p>
-                    {lot.cert_hash && (
-                      <Link
-                        to={`/verify/${lot.cert_hash}`}
-                        onClick={() => audioEngine.click()}
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] text-[10.5px] font-mono uppercase tracking-[0.12em] border border-[var(--accent-gold)]/55"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-[#DFC89B]" />
-                        Verify SHA-256 Certificate &amp; PDF
-                      </Link>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1.5 text-[11px] font-mono text-[var(--text-muted)]">
-                <div className="flex justify-between">
-                  <span>Tiered Buyer&apos;s Premium (25/20/15%)</span>
-                  <span>+{formatMoney(estimatedPremium)}</span>
-                </div>
-                <div className="flex justify-between text-[var(--text-primary)] font-medium">
-                  <span>All-in Est. incl. Buyer&apos;s Premium</span>
-                  <span>{formatMoney(allInEstimateCents)}</span>
-                </div>
-                {lot.status === "live" && (
-                  <div className="flex justify-between">
-                    <span>10% Refundable Bid Hold</span>
-                    <span className="text-[var(--accent-gold-ink)]">{formatMoney(activeHoldCents)}</span>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <span>Estimate Range</span>
-                  <span className="text-[var(--text-secondary)]">{formatRange(lot.estimate_low_cents, lot.estimate_high_cents)}</span>
-                </div>
-                <div className="flex justify-between text-[9.5px] opacity-80 pt-1">
-                  <span>Settlement Currency</span>
-                  <span>Settled in USD</span>
-                </div>
-              </div>
-            </div>
-          </aside>
-        </section>
-
-        {/* EDITORIAL DOSSIER / VALUATION COMPS & LIVE BID LEDGER */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-6 border-t border-[var(--border-subtle)]">
-          {/* Left: Essay + Provenance OR Explainable Valuation & Comps */}
-          <div className="lg:col-span-7 space-y-8">
-            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.click();
-                  setDossierTab("dossier");
-                }}
-                className={`px-4 py-1.5 rounded-full text-[11px] font-mono uppercase tracking-[0.14em] border transition-colors ${
-                  dossierTab === "dossier"
-                    ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
-                    : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)]"
-                }`}
+      {/* BOTTOM EXHIBITION RAIL */}
+      <nav
+        aria-label="Exhibition lot rail"
+        className="border-y border-[#D8D0C3] bg-[#F8F5EE]"
+      >
+        <div className="max-w-[1600px] mx-auto px-4 md:px-8 h-14 flex items-center justify-between gap-4 text-[10px] font-mono uppercase tracking-[0.16em]">
+          <div className="min-w-0 flex-1">
+            {prevLot ? (
+              <Link
+                to={`/lots/${prevLot.id}`}
+                onClick={() => audioEngine.lotSwitch()}
+                className="inline-flex items-center gap-2 text-[#6B655C] hover:text-[#161513] transition-colors truncate"
               >
-                Catalogue &amp; Provenance
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  audioEngine.click();
-                  setDossierTab("valuation");
-                }}
-                className={`px-4 py-1.5 rounded-full text-[11px] font-mono uppercase tracking-[0.14em] border transition-colors ${
-                  dossierTab === "valuation"
-                    ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
-                    : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)]"
-                }`}
-              >
-                Valuation &amp; Comps
-              </button>
-            </div>
-
-            {dossierTab === "valuation" ? (
-              <ValuationCompsPanel
-                lotId={lot.id}
-                currentPriceCents={lot.current_price_cents}
-                estimateLowCents={lot.estimate_low_cents}
-                estimateHighCents={lot.estimate_high_cents}
-              />
+                <ArrowLeft className="w-3.5 h-3.5 text-[#9C7B4F] shrink-0" />
+                <span className="truncate">PREVIOUS: {prevLot.lot_number}</span>
+              </Link>
             ) : (
-              <div className="space-y-12">
-                <div>
-                  <div className="editorial-label text-[var(--accent-gold-ink)] mb-3">Catalogue Note</div>
-                  <p className="font-serif text-2xl md:text-[26px] leading-relaxed text-[var(--text-primary)] font-normal">
-                    {lot.description}
-                  </p>
-                </div>
-
-                <div className="space-y-5">
-                  <div className="editorial-label text-[var(--accent-gold-ink)]">Provenance Timeline</div>
-                  <div className="border-l border-[var(--border-gold)] pl-6 space-y-6">
-                    {lot.provenance_events.map((ev) => (
-                      <div key={ev.id} className="relative">
-                        <span className="absolute -left-[29px] top-1.5 w-2.5 h-2.5 rounded-full bg-[var(--accent-bordeaux)] border border-[var(--accent-gold)]" />
-                        <div className="font-mono text-xs text-[var(--accent-gold-ink)]">{ev.year_label}</div>
-                        <div className="font-serif text-2xl text-[var(--text-primary)] mt-0.5">{ev.title}</div>
-                        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)] mt-0.5">
-                          {ev.location}
-                        </div>
-                        <p className="text-sm text-[var(--text-secondary)] mt-1.5 leading-relaxed">{ev.details}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="rounded-sm border border-[var(--border-gold)] bg-[var(--bg-elevated)] p-6 space-y-3">
-                  <div className="flex items-start gap-3">
-                    <ShieldCheck className="w-5 h-5 text-[var(--accent-gold)] shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--accent-gold-ink)]">
-                        {lot.condition_grade}
-                      </div>
-                      <div className="font-mono text-[11px] text-[var(--text-secondary)] mt-0.5">
-                        Certificate: {lot.authenticity_cert || "Archive Verification Pending"} · {lot.inspector_name}
-                      </div>
-                    </div>
-                  </div>
-                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed pt-2 border-t border-[var(--border-subtle)]">
-                    {lot.condition_notes}
-                  </p>
-                </div>
-              </div>
+              <span className="text-[#6B655C]/50">EXHIBITION START</span>
             )}
           </div>
 
-          {/* Right: Live Bid Ledger */}
-          <div className="lg:col-span-5">
-            <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden sticky top-[120px]">
-              <div className="px-5 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
-                <span className="editorial-label text-[var(--accent-gold-ink)]">Live Bid Ledger</span>
-                <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
-                  {bids.length} recorded
+          {/* Clickable Exhibition Dot Progress Rail */}
+          <div className="hidden md:flex flex-col items-center gap-1 shrink-0">
+            <div className="flex items-center gap-1.5">
+              {catalogLots.slice(0, 16).map((item) => {
+                const active = item.id === lot.id;
+                return (
+                  <Link
+                    key={item.id}
+                    to={`/lots/${item.id}`}
+                    onClick={() => audioEngine.lotSwitch()}
+                    title={`${item.lot_number} — ${item.title}`}
+                    className={`transition-all rounded-full ${
+                      active
+                        ? "w-4 h-1.5 bg-[#9C7B4F]"
+                        : "w-1.5 h-1.5 bg-[#D8D0C3] hover:bg-[#6B655C]"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+            <span className="text-[9px] text-[#6B655C] max-w-[340px] truncate">
+              LOT {String(lotPosition).padStart(2, "0")} / {String(totalLots).padStart(2, "0")} · {lot.title}
+            </span>
+          </div>
+
+          <div className="min-w-0 flex-1 text-right">
+            {nextLot ? (
+              <Link
+                to={`/lots/${nextLot.id}`}
+                onClick={() => audioEngine.lotSwitch()}
+                className="inline-flex items-center gap-2 text-[#161513] hover:text-[#9C7B4F] transition-colors truncate"
+              >
+                <span className="truncate hidden sm:inline text-[#6B655C]">
+                  {formatMoney(displayPrice)} · {lot.status.toUpperCase()} ·
                 </span>
+                <span className="truncate">NEXT: {nextLot.lot_number}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#9C7B4F] shrink-0" />
+              </Link>
+            ) : (
+              <span className="text-[#6B655C]/50">END OF CATALOGUE</span>
+            )}
+          </div>
+        </div>
+      </nav>
+
+      {/* BELOW-THE-FOLD EDITORIAL SECTIONS (Clean 1px Hairline Tabs) */}
+      <section ref={belowFoldRef} className="max-w-[1440px] mx-auto px-4 md:px-10 py-14 space-y-10">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D8D0C3] pb-3">
+          <div className="flex items-center gap-6 overflow-x-auto">
+            {(
+              [
+                { id: "gallery", label: "Studio Gallery & 3× Loupe" },
+                { id: "valuation", label: "Valuation & Comps" },
+                { id: "history", label: "Bid History & Provenance" },
+                { id: "treaty", label: "Private Treaty Desk" },
+                { id: "certificate", label: "Certificate & Audit" },
+              ] as { id: BelowTab; label: string }[]
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  audioEngine.click();
+                  setActiveTab(t.id);
+                }}
+                className={`text-[10.5px] font-mono uppercase tracking-[0.18em] py-1.5 border-b-2 transition-colors whitespace-nowrap ${
+                  activeTab === t.id
+                    ? "border-[#9C7B4F] text-[#161513] font-semibold"
+                    : "border-transparent text-[#6B655C] hover:text-[#161513]"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleWatch}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-[10px] font-mono uppercase tracking-[0.14em] transition-colors ${
+                lot.is_watched
+                  ? "bg-[#9C7B4F] border-[#9C7B4F] text-[#F8F5EE]"
+                  : "border-[#D8D0C3] bg-[#F8F5EE] text-[#161513] hover:border-[#9C7B4F]"
+              }`}
+            >
+              <Heart className={`w-3 h-3 ${lot.is_watched ? "fill-current" : ""}`} />
+              <span>{lot.is_watched ? "Saved in Watchlist" : "Watch Lot"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleCompare(lot)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-[10px] font-mono uppercase tracking-[0.14em] transition-colors ${
+                isComparing(lot.id)
+                  ? "bg-[#9C7B4F] border-[#9C7B4F] text-[#F8F5EE]"
+                  : "border-[#D8D0C3] bg-[#F8F5EE] text-[#161513] hover:border-[#9C7B4F]"
+              }`}
+            >
+              {isComparing(lot.id) ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+              <span>{isComparing(lot.id) ? "Comparing" : "Compare"}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* TAB 1: STUDIO GALLERY & 3x MACRO LOUPE */}
+        {activeTab === "gallery" && (
+          <div id="loupe-gallery" className="space-y-6">
+            <div className="flex items-center justify-between">
+              <div className="editorial-label text-[#7D6038]">
+                High-Resolution Studio Plates · Hover or Touch with 3× Optical Loupe
               </div>
-              <BidTrajectoryChart
-                bids={bids}
-                startingPriceCents={lot.starting_price_cents}
-                estimateLowCents={lot.estimate_low_cents}
-                estimateHighCents={lot.estimate_high_cents}
-                status={lot.status}
-              />
-              <div className="max-h-[420px] overflow-y-auto divide-y divide-[var(--border-subtle)]">
-                {bids.length === 0 ? (
-                  <div className="p-10 text-center text-sm text-[var(--text-muted)]">
-                    No bids placed yet. Opening bid begins at{" "}
-                    <span className="font-mono text-[var(--text-primary)]">
-                      {formatUsd(lot.starting_price_cents)}
-                    </span>
-                    .
-                  </div>
-                ) : (
-                  bids.map((b) => (
-                    <div
-                      key={b.id}
-                      className={`px-5 py-3 flex items-center justify-between gap-2 text-xs ${
-                        b.status === "pending"
-                          ? "opacity-55"
-                          : b.is_mine
-                            ? "bg-[var(--accent-gold)]/10"
-                            : ""
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 font-mono text-[11.5px] text-[var(--text-primary)]">
-                          <span>{b.bidder_handle}</span>
-                          {b.is_auto && (
-                            <span className="text-[8.5px] px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--accent-gold-ink)] uppercase">
-                              Proxy
-                            </span>
-                          )}
-                          {b.triggered_soft_close && (
-                            <span className="text-[8.5px] px-1.5 py-0.5 rounded bg-[var(--accent-bordeaux)] text-[#DFC89B] uppercase">
-                              +2m
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10.5px] text-[var(--text-muted)] mt-0.5">
-                          {b.status === "pending"
-                            ? "Confirming…"
-                            : b.status === "outbid_by_proxy"
-                              ? "Outbid by proxy"
-                              : formatRelativeTime(b.created_at)}
-                        </div>
+              <span className="text-[10px] font-mono text-[#6B655C]">
+                {lot.images.length} archival {lot.images.length === 1 ? "plate" : "plates"}
+              </span>
+            </div>
+
+            {lot.images.length > 0 ? (
+              <div
+                className={`grid gap-6 ${
+                  lot.images.length === 1 ? "grid-cols-1 max-w-4xl" : "grid-cols-1 md:grid-cols-2"
+                }`}
+              >
+                {lot.images.map((img) => (
+                  <figure key={img.id} className="space-y-2">
+                    <MacroLoupe
+                      src={img.url}
+                      alt={img.alt_text || lot.title}
+                      className="w-full h-auto max-h-[560px] object-cover"
+                    />
+                    {img.alt_text && (
+                      <figcaption className="text-xs font-mono text-[#6B655C]">
+                        Fig. — {img.alt_text}
+                      </figcaption>
+                    )}
+                  </figure>
+                ))}
+              </div>
+            ) : (
+              <div className="p-10 border border-[#D8D0C3] bg-[#F8F5EE] text-center text-xs font-mono text-[#6B655C]">
+                No studio plates uploaded for this lot yet. Inspect the 3D Monolith stage above.
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: VALUATION & HISTORICAL COMPS */}
+        {activeTab === "valuation" && (
+          <ValuationCompsPanel
+            lotId={lot.id}
+            currentPriceCents={lot.current_price_cents}
+            estimateLowCents={lot.estimate_low_cents}
+            estimateHighCents={lot.estimate_high_cents}
+          />
+        )}
+
+        {/* TAB 3: LIVE BID HISTORY, TRAJECTORY & PROVENANCE */}
+        {activeTab === "history" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+            <div className="lg:col-span-7 space-y-10">
+              <div>
+                <div className="editorial-label text-[#7D6038] mb-3">Curatorial Note</div>
+                <p className="font-serif text-2xl leading-relaxed text-[#161513] font-normal">
+                  {lot.description}
+                </p>
+              </div>
+
+              <div className="space-y-5">
+                <div className="editorial-label text-[#7D6038]">Provenance Timeline</div>
+                <div className="border-l border-[#9C7B4F] pl-6 space-y-6">
+                  {lot.provenance_events.map((ev) => (
+                    <div key={ev.id} className="relative">
+                      <span className="absolute -left-[29px] top-1.5 w-2.5 h-2.5 rounded-full bg-[#9C7B4F] border border-[#F8F5EE]" />
+                      <div className="font-mono text-xs text-[#7D6038]">{ev.year_label}</div>
+                      <div className="font-serif text-2xl text-[#161513] mt-0.5">{ev.title}</div>
+                      <div className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#6B655C] mt-0.5">
+                        {ev.location}
                       </div>
+                      <p className="text-sm text-[#3F3B35] mt-1.5 leading-relaxed">{ev.details}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="border border-[#D8D0C3] bg-[#F8F5EE] overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#D8D0C3] flex items-center justify-between">
+                  <span className="editorial-label text-[#7D6038]">Live Bid Ledger</span>
+                  <span className="font-mono text-[10.5px] text-[#6B655C]">
+                    {bids.length} recorded
+                  </span>
+                </div>
+                <BidTrajectoryChart
+                  bids={bids}
+                  startingPriceCents={lot.starting_price_cents}
+                  estimateLowCents={lot.estimate_low_cents}
+                  estimateHighCents={lot.estimate_high_cents}
+                  status={lot.status}
+                />
+                <div className="max-h-[420px] overflow-y-auto divide-y divide-[#D8D0C3]">
+                  {bids.length === 0 ? (
+                    <div className="p-10 text-center text-sm text-[#6B655C]">
+                      No bids placed yet. Opening bid begins at{" "}
+                      <span className="font-mono text-[#161513]">
+                        {formatUsd(lot.starting_price_cents)}
+                      </span>
+                      .
+                    </div>
+                  ) : (
+                    bids.map((b) => (
                       <div
-                        className={`font-mono text-sm tabular-nums ${
-                          b.status === "outbid_by_proxy"
-                            ? "line-through text-[var(--text-muted)]"
-                            : "text-[var(--text-primary)] font-medium"
+                        key={b.id}
+                        className={`px-5 py-3 flex items-center justify-between gap-2 text-xs ${
+                          b.status === "pending"
+                            ? "opacity-55"
+                            : b.is_mine
+                              ? "bg-[#9C7B4F]/10"
+                              : ""
                         }`}
                       >
-                        {formatUsd(b.amount_cents)}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-mono text-[11.5px] text-[#161513]">
+                            <span>{b.bidder_handle}</span>
+                            {b.is_auto && (
+                              <span className="text-[8.5px] px-1.5 py-0.5 bg-[#F4F0E8] border border-[#D8D0C3] text-[#7D6038] uppercase">
+                                Proxy
+                              </span>
+                            )}
+                            {b.triggered_soft_close && (
+                              <span className="text-[8.5px] px-1.5 py-0.5 bg-[#A82424] text-[#F8F5EE] uppercase">
+                                +2m
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10.5px] text-[#6B655C] mt-0.5">
+                            {b.status === "pending"
+                              ? "Confirming…"
+                              : b.status === "outbid_by_proxy"
+                                ? "Outbid by proxy"
+                                : formatRelativeTime(b.created_at)}
+                          </div>
+                        </div>
+                        <div
+                          className={`font-mono text-sm tabular-nums ${
+                            b.status === "outbid_by_proxy"
+                              ? "line-through text-[#6B655C]"
+                              : "text-[#161513] font-medium"
+                          }`}
+                        >
+                          {formatUsd(b.amount_cents)}
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
+                    ))
+                  )}
+                </div>
               </div>
             </div>
           </div>
-        </section>
-
-        {/* STUDIO PHOTOGRAPHY GALLERY */}
-        {lot.images.length > 0 && (
-          <section className="space-y-5 pt-6 border-t border-[var(--border-subtle)]">
-            <div className="editorial-label text-[var(--accent-gold-ink)]">Studio Photography</div>
-            <div
-              className={`grid gap-6 ${
-                lot.images.length === 1 ? "grid-cols-1 max-w-4xl" : "grid-cols-1 md:grid-cols-2"
-              }`}
-            >
-              {lot.images.map((img) => (
-                <figure key={img.id} className="space-y-2.5">
-                  <MacroLoupe
-                    src={img.url}
-                    alt={img.alt_text || lot.title}
-                    className="w-full h-auto max-h-[560px] object-cover"
-                  />
-                  {img.alt_text && (
-                    <figcaption className="text-xs font-mono text-[var(--text-muted)]">
-                      Fig. — {img.alt_text}
-                    </figcaption>
-                  )}
-                </figure>
-              ))}
-            </div>
-          </section>
         )}
 
-        {/* BOTTOM "NEXT LOT →" EDITORIAL FOOTER TRANSITION */}
-        {nextLot && (
-          <footer className="pt-12 border-t border-[var(--border-subtle)]">
-            <Link
-              to={`/lots/${nextLot.id}`}
-              onClick={() => audioEngine.lotSwitch()}
-              className="group flex flex-col md:flex-row md:items-end justify-between gap-6 py-8 px-6 md:px-10 rounded-sm border border-[var(--border-subtle)] hover:border-[var(--border-gold)] bg-[var(--bg-elevated)] transition-all"
-            >
-              <div className="space-y-2">
-                <div className="editorial-label text-[var(--accent-gold-ink)] flex items-center gap-2">
-                  <span>Next Lot</span>
-                  <span>·</span>
-                  <span className="font-mono">{nextLot.lot_number}</span>
-                  <span>·</span>
-                  <span>{nextLot.salon_wing}</span>
-                </div>
-                <div className="font-serif text-3xl md:text-5xl text-[var(--text-primary)] group-hover:text-[var(--accent-bordeaux)] transition-colors">
-                  {nextLot.title}
-                </div>
-                <div className="text-xs font-mono text-[var(--text-muted)]">
-                  {nextLot.vault_location} · {formatUsd(nextLot.bid_count > 0 ? nextLot.current_price_cents : nextLot.starting_price_cents)}
+        {/* TAB 4: PRIVATE TREATY DESK */}
+        {activeTab === "treaty" && (
+          <div className="max-w-3xl space-y-4">
+            <PrivateTreatyDesk
+              lotId={lot.id}
+              lotStatus={lot.status}
+              allowSubmit={lot.status === "passed"}
+              defaultOfferCents={Math.round(lot.estimate_low_cents * 0.9)}
+              onSettled={loadLot}
+            />
+          </div>
+        )}
+
+        {/* TAB 5: CERTIFICATE & CONDITION VERIFICATION */}
+        {activeTab === "certificate" && (
+          <div id="audit-verify" className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-6 space-y-3">
+              <div className="flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-[#9C7B4F] shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-xs font-mono uppercase tracking-[0.16em] text-[#7D6038]">
+                    {lot.condition_grade}
+                  </div>
+                  <div className="font-mono text-[11px] text-[#3F3B35] mt-0.5">
+                    Archive Cert: {lot.authenticity_cert || "Archive Verification Pending"} · {lot.inspector_name}
+                  </div>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-2 text-xs font-medium uppercase tracking-[0.16em] text-[var(--accent-gold-ink)] shrink-0">
-                <span>Next Lot</span>
-                <ArrowRight className="w-4 h-4 transition-transform duration-300 group-hover:translate-x-1.5" />
-              </span>
-            </Link>
-          </footer>
+              <p className="text-sm text-[#3F3B35] leading-relaxed pt-3 border-t border-[#D8D0C3]">
+                {lot.condition_notes}
+              </p>
+            </div>
+
+            <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-6 space-y-4 flex flex-col justify-between">
+              <div className="space-y-2">
+                <div className="editorial-label text-[#7D6038]">SHA-256 Registry &amp; Hash-Chained Audit</div>
+                <p className="text-xs text-[#3F3B35] leading-relaxed">
+                  Every bid, escrow hold, and settlement on {lot.lot_number} is written to the tamper-evident SHA-256 hash-chained audit ledger.
+                </p>
+                {lot.cert_hash ? (
+                  <div className="p-3 bg-[#F4F0E8] border border-[#D8D0C3] font-mono text-[10.5px] break-all text-[#161513]">
+                    {lot.cert_hash}
+                  </div>
+                ) : (
+                  <div className="p-3 bg-[#F4F0E8] border border-[#D8D0C3] font-mono text-[10.5px] text-[#6B655C]">
+                    Certificate hash seals automatically upon hammer settlement.
+                  </div>
+                )}
+              </div>
+              {lot.cert_hash && (
+                <Link
+                  to={`/verify/${lot.cert_hash}`}
+                  className="inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-[10.5px] font-mono uppercase tracking-[0.16em]"
+                >
+                  <FileText className="w-3.5 h-3.5" /> Open Public Verifier &amp; PDF
+                </Link>
+              )}
+            </div>
+          </div>
         )}
-      </article>
+      </section>
 
       <Modal
         open={modelModalOpen}
@@ -1377,6 +1606,10 @@ export function LotDetailPage() {
           modelUrl={lot.model_url}
           onUpdated={(nextUrl) => {
             setLot({ ...lot, model_url: nextUrl });
+            setHeroLoupe(false);
+            setAuthorMode(false);
+            setXray(false);
+            setExplode(false);
             setModelModalOpen(false);
           }}
         />

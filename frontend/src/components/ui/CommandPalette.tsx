@@ -7,13 +7,11 @@ import {
   Database,
   Globe2,
   LayoutGrid,
-  Moon,
   Play,
   Plus,
   Scale,
   Search,
   ShieldAlert,
-  Sun,
   UserCheck,
   Volume2,
   VolumeX,
@@ -26,7 +24,6 @@ import { formatUsd } from "../../lib/format";
 import type { CatalogListResponse, DemoAccount, LotSummary } from "../../lib/types";
 import { useAuth } from "../../context/AuthContext";
 import { useCompare } from "../../context/CompareContext";
-import { useTheme } from "../../context/ThemeContext";
 import { useAudio } from "../../context/AudioContext";
 import { useToast } from "../../context/ToastContext";
 
@@ -41,8 +38,7 @@ interface CommandItem {
 }
 
 /**
- * Global Command Palette (Ctrl + K / Cmd + K) for instant navigation,
- * lot search, map switching, role switching, theme/audio toggles, and simulator launch.
+ * Global Command Palette (Ctrl + K / Cmd + K) aligned with the Daylight Museum stone system.
  */
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
@@ -56,11 +52,9 @@ export function CommandPalette() {
   const location = useLocation();
   const { login } = useAuth();
   const { items: compareItems, isComparing, toggleCompare, setDrawerOpen: setCompareDrawerOpen } = useCompare();
-  const { theme, toggleTheme } = useTheme();
   const { muted, toggleMute } = useAudio();
   const { pushToast } = useToast();
 
-  // Keyboard listener (Ctrl+K / Cmd+K & custom button event)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -104,6 +98,14 @@ export function CommandPalette() {
   const items = useMemo<CommandItem[]>(() => {
     const actions: CommandItem[] = [
       {
+        id: "nav-catalog",
+        group: "Views",
+        label: "Architectural Niche Catalogue",
+        hint: "Warm travertine wall gallery",
+        icon: LayoutGrid,
+        onSelect: () => navigate("/catalog"),
+      },
+      {
         id: "nav-floorplan",
         group: "Views",
         label: "Salon Floorplan Map",
@@ -111,7 +113,7 @@ export function CommandPalette() {
         icon: Compass,
         onSelect: () => {
           saveMapState({ ...loadMapState(), mode: "floorplan" });
-          navigate("/");
+          navigate("/salon");
           window.dispatchEvent(new Event("luxe:map-state-changed"));
         },
       },
@@ -123,7 +125,7 @@ export function CommandPalette() {
         icon: Globe2,
         onSelect: () => {
           saveMapState({ ...loadMapState(), mode: "global" });
-          navigate("/");
+          navigate("/salon");
           window.dispatchEvent(new Event("luxe:map-state-changed"));
         },
       },
@@ -136,16 +138,9 @@ export function CommandPalette() {
         onSelect: () => navigate("/evening-sale"),
       },
       {
-        id: "nav-catalog",
-        group: "Views",
-        label: "Curated Auction Catalog",
-        icon: LayoutGrid,
-        onSelect: () => navigate("/catalog"),
-      },
-      {
         id: "nav-wallet",
         group: "Views",
-        label: "Collector Wallet & Double-Entry Ledger",
+        label: "Collector Vault & Double-Entry Ledger",
         icon: Wallet,
         onSelect: () => navigate("/dashboard?tab=wallet"),
       },
@@ -177,13 +172,6 @@ export function CommandPalette() {
         label: "Admin → Live Telemetry",
         icon: Activity,
         onSelect: () => navigate("/admin?tab=telemetry"),
-      },
-      {
-        id: "toggle-theme",
-        group: "Controls",
-        label: theme === "light" ? "Switch to Obsidian & Bordeaux Studio" : "Switch to Warm Alabaster Editorial",
-        icon: theme === "light" ? Moon : Sun,
-        onSelect: () => toggleTheme(),
       },
       {
         id: "toggle-audio",
@@ -258,14 +246,12 @@ export function CommandPalette() {
     lots,
     demoAccounts,
     query,
-    theme,
     muted,
     currentLotId,
     compareItems.length,
     setCompareDrawerOpen,
     navigate,
     login,
-    toggleTheme,
     toggleMute,
     pushToast,
   ]);
@@ -281,14 +267,14 @@ export function CommandPalette() {
   return (
     <div
       onClick={() => setOpen(false)}
-      className="fixed inset-0 z-[100] bg-black/55 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
+      className="fixed inset-0 z-[100] bg-[#161513]/45 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl glass-hud-strong rounded-sm border border-[var(--border-gold)] overflow-hidden animate-editorial-in"
+        className="w-full max-w-xl bg-[#F8F5EE]/96 backdrop-blur-md border border-[#D8D0C3] overflow-hidden animate-editorial-in"
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[var(--border-subtle)]">
-          <Search className="w-4 h-4 text-[var(--accent-gold)] shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#D8D0C3]">
+          <Search className="w-4 h-4 text-[#9C7B4F] shrink-0" />
           <input
             ref={inputRef}
             type="text"
@@ -310,16 +296,18 @@ export function CommandPalette() {
               }
             }}
             placeholder="Jump to a lot, switch view, run simulator, or change role…"
-            className="flex-1 bg-transparent outline-none text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+            className="flex-1 bg-transparent outline-none text-sm text-[#161513] placeholder:text-[#6B655C]"
           />
-          <kbd className="text-[9.5px] font-mono px-1.5 py-0.5 rounded border border-[var(--border-subtle)] text-[var(--text-muted)]">
+          <kbd className="text-[9.5px] font-mono px-1.5 py-0.5 border border-[#D8D0C3] text-[#6B655C]">
             ESC
           </kbd>
         </div>
 
-        <div className="max-h-[54vh] overflow-y-auto py-2">
+        <div className="max-h-[54vh] overflow-y-auto divide-y divide-[#D8D0C3]">
           {items.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[var(--text-muted)]">No matching commands or lots.</div>
+            <div className="py-10 text-center text-xs text-[#6B655C]">
+              No matching commands or lots.
+            </div>
           ) : (
             items.map((item, idx) => {
               const Icon = item.icon;
@@ -330,7 +318,9 @@ export function CommandPalette() {
                   key={item.id}
                   onMouseEnter={() => setActiveIdx(idx)}
                   className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
-                    selected ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB]" : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                    selected
+                      ? "bg-[#9C7B4F] text-[#F8F5EE]"
+                      : "text-[#161513] hover:bg-[#F4F0E8]"
                   }`}
                 >
                   <button
@@ -338,11 +328,11 @@ export function CommandPalette() {
                     onClick={() => runItem(item)}
                     className="flex-1 flex items-center gap-3 min-w-0 text-left"
                   >
-                    <Icon className={`w-4 h-4 shrink-0 ${selected ? "text-[#DFC89B]" : "text-[var(--accent-gold)]"}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${selected ? "text-[#F8F5EE]" : "text-[#9C7B4F]"}`} />
                     <div className="min-w-0">
                       <div className="truncate font-medium">{item.label}</div>
                       {item.hint && (
-                        <div className={`text-[10px] truncate ${selected ? "text-[#F6F2EB]/75" : "text-[var(--text-muted)]"}`}>
+                        <div className={`text-[10px] truncate ${selected ? "text-[#F8F5EE]/80" : "text-[#6B655C]"}`}>
                           {item.hint}
                         </div>
                       )}
@@ -357,12 +347,12 @@ export function CommandPalette() {
                           if (item.lot) toggleCompare(item.lot);
                         }}
                         title={compared ? "Remove from side-by-side comparison" : "Add to side-by-side comparison"}
-                        className={`w-6 h-6 rounded-full flex items-center justify-center border transition-colors ${
+                        className={`w-6 h-6 flex items-center justify-center border transition-colors ${
                           compared
-                            ? "bg-[var(--accent-gold)] border-[var(--accent-gold)] text-[#141416]"
+                            ? "bg-[#161513] border-[#161513] text-[#F8F5EE]"
                             : selected
-                              ? "border-[#DFC89B]/50 text-[#F6F2EB] hover:border-[#DFC89B]"
-                              : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)]"
+                              ? "border-[#F8F5EE]/55 text-[#F8F5EE] hover:border-[#F8F5EE]"
+                              : "border-[#D8D0C3] text-[#6B655C] hover:border-[#9C7B4F] hover:text-[#161513]"
                         }`}
                       >
                         {compared ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
@@ -370,7 +360,7 @@ export function CommandPalette() {
                     )}
                     <span
                       className={`font-mono text-[9px] uppercase tracking-wider ${
-                        selected ? "text-[#DFC89B]" : "text-[var(--text-muted)]"
+                        selected ? "text-[#F8F5EE]" : "text-[#6B655C]"
                       }`}
                     >
                       {item.group}

@@ -64,23 +64,29 @@ async function main() {
       }
     });
 
-    // 1. Lot Map (/)
+    // 1. Default Architectural Niche Catalog (/)
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
-    await page.waitForSelector('[data-pin="true"]', { timeout: 15000 });
-    console.log("1. Lot Map loaded with spatial pins");
+    await page.getByText(/Museum Exhibition Catalogue/i).waitFor({ timeout: 15000 });
+    console.log("1. Architectural Niche Catalog loaded on /");
 
-    // 2. Salon Floorplan <-> Global Vaults switch
+    // 2. Salon Floorplan <-> Global Vaults <-> Architectural Grid switch
+    await page.getByRole("button", { name: /Salon Floorplan/i }).click();
+    await page.waitForSelector('[data-pin="true"]', { timeout: 10000 });
     await page.getByRole("button", { name: /Global Vaults/i }).click();
     await page.getByRole("button", { name: /Europe/i }).waitFor({ timeout: 5000 });
-    await page.getByRole("button", { name: /Salon Floorplan/i }).click();
-    console.log("2. Salon / Global map switch verified");
+    await page.getByRole("button", { name: /Architectural Grid/i }).click();
+    console.log("2. Architectural Grid / Salon / Global switch verified");
 
-    // 3. Lot Detail + 3D Vitrine
+    // 3. Lot Detail + Tadao Ando 3D Monolith / Studio Stage
     await page.goto(`${BASE_URL}/lots/${liveLot.id}`, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: /X-Ray/i }).waitFor({ timeout: 15000 });
-    await page.getByRole("button", { name: /X-Ray/i }).click();
-    await page.getByRole("button", { name: /Labels/i }).click();
-    console.log("3. Lot Detail & 3D Vitrine HUD verified");
+    await page.getByRole("button", { name: /3× Loupe|3x Loupe/i }).waitFor({ timeout: 15000 });
+    await page.getByRole("button", { name: /3× Loupe|3x Loupe/i }).click();
+    const xrayBtn = page.getByRole("button", { name: /X-Ray/i });
+    if ((await xrayBtn.count()) > 0) {
+      await xrayBtn.first().click();
+      await page.getByRole("button", { name: /Explode/i }).first().click();
+    }
+    console.log("3. Lot Detail & Tadao Ando Stage HUD verified");
 
     // 4. Valuation & Comps tab
     await page.getByRole("button", { name: /Valuation & Comps/i }).click();
@@ -88,7 +94,8 @@ async function main() {
     console.log("4. Valuation & Comps tab verified");
 
     // 5. 3x Macro Loupe
-    const loupeBtn = page.getByRole("button", { name: /3× Loupe/i }).first();
+    await page.getByRole("button", { name: /Studio Gallery & 3× Loupe/i }).click();
+    const loupeBtn = page.locator("#loupe-gallery button[aria-pressed]").filter({ hasText: /3× Loupe/i }).first();
     await loupeBtn.scrollIntoViewIfNeeded();
     await loupeBtn.click();
     const pressed = await loupeBtn.getAttribute("aria-pressed");
@@ -96,7 +103,7 @@ async function main() {
     console.log("5. 3x Macro Loupe verified");
 
     // 6. Compare Drawer
-    await page.getByRole("button", { name: /^Compare$/i }).click();
+    await page.getByRole("button", { name: /^Compare$/i }).first().click();
     const pill = page.getByRole("button", { name: /Compare Lots \(1\/3\)/i });
     await pill.waitFor({ timeout: 5000 });
     await pill.click();

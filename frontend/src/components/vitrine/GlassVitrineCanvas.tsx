@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
@@ -6,7 +6,7 @@ import * as THREE from "three";
 import { buildApiUrl } from "../../lib/api";
 import type { LotCategory, SpatialAnnotation } from "../../lib/types";
 import { normalizeRaycastPoint } from "../../lib/vitrineHelpers";
-import { GlbModelLoader } from "./GlbModelLoader";
+import { clearGlbModel, GlbModelLoader } from "./GlbModelLoader";
 import { SpatialCallouts } from "./SpatialCallouts";
 import { WatchShowcaseModel } from "./models/WatchModel";
 import { CollectorCarModel } from "./models/CollectorCarModel";
@@ -26,197 +26,268 @@ interface GlassVitrineCanvasProps {
   labels: boolean;
   autoRotate: boolean;
   resetSignal: number;
+  bidPulseSignal?: number;
   authorMode?: boolean;
   draftPin?: [number, number, number] | null;
   onSurfacePick?: (position: [number, number, number]) => void;
+  onModelLoad?: () => void;
+  onModelError?: (error: Error) => void;
 }
 
 function defaultCamera(category: LotCategory): [number, number, number] {
-  if (category === "cars") return [5.2, 2.1, 5.4];
-  if (category === "art") return [0.55, 1.05, 5.25];
-  if (category === "jewelry") return [2.95, 1.95, 4.15];
-  return [2.75, 1.45, 4.45];
+  if (category === "cars") return [5.1, 1.8, 5.3];
+  if (category === "art") return [0.5, 0.9, 5.0];
+  if (category === "jewelry") return [2.9, 1.65, 4.0];
+  return [2.7, 1.4, 4.35];
 }
 
-function vitrineDimensions(category: LotCategory): { w: number; h: number; d: number; y: number } {
-  if (category === "cars") return { w: 4.9, h: 2.35, d: 3.1, y: 0.72 };
-  if (category === "art") return { w: 3.1, h: 3.1, d: 2.0, y: 0.64 };
-  return { w: 2.95, h: 3.05, d: 2.95, y: 0.6 };
+function stageMetrics(category: LotCategory): {
+  plinthW: number;
+  plinthD: number;
+  plinthTopY: number;
+  stageY: number;
+  procScale: number;
+} {
+  if (category === "cars") {
+    return { plinthW: 4.7, plinthD: 3.0, plinthTopY: -0.44, stageY: -0.37, procScale: 1 };
+  }
+  if (category === "watches") {
+    return { plinthW: 2.7, plinthD: 2.7, plinthTopY: -0.76, stageY: 0.62, procScale: 0.76 };
+  }
+  if (category === "jewelry") {
+    return { plinthW: 2.7, plinthD: 2.7, plinthTopY: -0.76, stageY: 0.14, procScale: 0.95 };
+  }
+  return { plinthW: 2.9, plinthD: 2.5, plinthTopY: -0.76, stageY: 0.25, procScale: 0.92 };
 }
 
 /**
- * Visible Concept 6 Museum Glass Vitrine Enclosure:
- * beveled clear glass walls, brushed champagne-gold mitered corner stanchions,
- * upper/lower trim frames, and subtle Fresnel-like rim reflections.
+ * Procedural Tadao Ando poured-concrete texture with subtle formwork seams and tie-rod cone holes.
  */
-function GlassVitrineCase({
-  category,
-  theme,
-  explode,
-}: {
-  category: LotCategory;
-  theme: "dark" | "light";
-  explode: boolean;
-}) {
-  const { w, h, d, y } = vitrineDimensions(category);
-  const groupRef = useRef<THREE.Group>(null);
-  const scaleRef = useRef(1);
+function createAndoConcreteTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext("2d")!;
 
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
-    const targetScale = explode ? 1.18 : 1.0;
-    scaleRef.current = THREE.MathUtils.lerp(scaleRef.current, targetScale, 1 - Math.exp(-4.2 * dt));
-    if (groupRef.current) {
-      groupRef.current.scale.set(scaleRef.current, scaleRef.current, scaleRef.current);
-    }
-  });
+  ctx.fillStyle = "#D2CCC2";
+  ctx.fillRect(0, 0, 512, 512);
 
-  const frameColor = theme === "dark" ? "#C6A76E" : "#9B7F4E";
-  const glassTint = theme === "dark" ? "#eef3fa" : "#ffffff";
-  const edgeOpacity = theme === "dark" ? 0.58 : 0.48;
-  const barThickness = 0.022;
-  const corners: [number, number][] = [
-    [-w / 2, -d / 2],
-    [w / 2, -d / 2],
-    [-w / 2, d / 2],
-    [w / 2, d / 2],
+  let seed = 42;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 6500; i++) {
+    const x = nextRand() * 512;
+    const y = nextRand() * 512;
+    const alpha = nextRand() * 0.04;
+    ctx.fillStyle = nextRand() > 0.5 ? `rgba(255,252,246,${alpha})` : `rgba(22,21,19,${alpha})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  ctx.strokeStyle = "rgba(22,21,19,0.14)";
+  ctx.lineWidth = 1.5;
+  for (const y of [0, 256]) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 1);
+    ctx.lineTo(512, y + 1);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, 512);
+  ctx.stroke();
+
+  const holes = [
+    [64, 64],
+    [192, 64],
+    [64, 192],
+    [192, 192],
+    [320, 64],
+    [448, 64],
+    [320, 192],
+    [448, 192],
+    [64, 320],
+    [192, 320],
+    [64, 448],
+    [192, 448],
+    [320, 320],
+    [448, 320],
+    [320, 448],
+    [448, 448],
   ];
+  for (const [hx, hy] of holes) {
+    ctx.beginPath();
+    ctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(72,67,60,0.26)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(hx - 0.8, hy - 0.8, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255,252,246,0.25)";
+    ctx.fill();
+  }
 
-  return (
-    <group ref={groupRef} position={[0, y, 0]}>
-      {corners.map(([cx, cz], i) => (
-        <mesh key={i} position={[cx, 0, cz]}>
-          <boxGeometry args={[barThickness, h, barThickness]} />
-          <meshStandardMaterial color={frameColor} metalness={0.96} roughness={0.22} />
-        </mesh>
-      ))}
-
-      {[-h / 2, h / 2].map((ry, idx) => (
-        <group key={idx} position={[0, ry, 0]}>
-          {[-d / 2, d / 2].map((rz) => (
-            <mesh key={rz} position={[0, 0, rz]}>
-              <boxGeometry args={[w + barThickness, barThickness * 1.15, barThickness * 1.15]} />
-              <meshStandardMaterial color={frameColor} metalness={0.96} roughness={0.22} />
-            </mesh>
-          ))}
-          {[-w / 2, w / 2].map((rx) => (
-            <mesh key={rx} position={[rx, 0, 0]}>
-              <boxGeometry args={[barThickness * 1.15, barThickness * 1.15, d]} />
-              <meshStandardMaterial color={frameColor} metalness={0.96} roughness={0.22} />
-            </mesh>
-          ))}
-        </group>
-      ))}
-
-      <mesh position={[0, h / 2, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[w, d]} />
-        <meshPhysicalMaterial
-          color={glassTint}
-          transparent
-          opacity={theme === "dark" ? 0.08 : 0.14}
-          roughness={0.04}
-          metalness={0.08}
-          reflectivity={1}
-          clearcoat={1}
-          clearcoatRoughness={0.02}
-          side={THREE.DoubleSide}
-          depthWrite={false}
-        />
-      </mesh>
-
-      <mesh position={[0, 0, d / 2]}>
-        <planeGeometry args={[w, h]} />
-        <meshPhysicalMaterial
-          color={glassTint}
-          transparent
-          opacity={theme === "dark" ? 0.035 : 0.075}
-          roughness={0.03}
-          metalness={0.12}
-          clearcoat={1}
-          reflectivity={1}
-          depthWrite={false}
-        />
-      </mesh>
-      <mesh position={[0, 0, -d / 2]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[w, h]} />
-        <meshPhysicalMaterial
-          color={glassTint}
-          transparent
-          opacity={theme === "dark" ? 0.045 : 0.085}
-          roughness={0.03}
-          metalness={0.12}
-          clearcoat={1}
-          reflectivity={1}
-          depthWrite={false}
-        />
-      </mesh>
-      {[-w / 2, w / 2].map((rx, idx) => (
-        <mesh key={rx} position={[rx, 0, 0]} rotation={[0, idx === 0 ? -Math.PI / 2 : Math.PI / 2, 0]}>
-          <planeGeometry args={[d, h]} />
-          <meshPhysicalMaterial
-            color={glassTint}
-            transparent
-            opacity={theme === "dark" ? 0.04 : 0.08}
-            roughness={0.03}
-            metalness={0.12}
-            clearcoat={1}
-            reflectivity={1}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
-
-      {corners.map(([cx, cz], i) => (
-        <mesh key={`seam-${i}`} position={[cx * 0.992, 0, cz * 0.992]}>
-          <boxGeometry args={[0.006, h * 0.94, 0.006]} />
-          <meshBasicMaterial color={theme === "dark" ? "#dfcfa6" : "#ffffff"} transparent opacity={edgeOpacity} />
-        </mesh>
-      ))}
-    </group>
-  );
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
-function VitrinePlinth({ theme, category }: { theme: "dark" | "light"; category: LotCategory }) {
-  const { w, d, h, y } = vitrineDimensions(category);
-  const plinthTopY = y - h / 2;
-  const plinthColor = theme === "dark" ? "#171316" : "#eae2d5";
-  const ringColor = theme === "dark" ? "#C6A76E" : "#9B7F4E";
-  const turnRadius = category === "cars" ? 1.55 : 1.18;
+/**
+ * Procedural pale honed travertine stone texture with subtle horizontal sedimentary striations.
+ */
+function createTravertineTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#E7E0D4";
+  ctx.fillRect(0, 0, 512, 256);
+
+  let seed = 109;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 420; i++) {
+    const y = nextRand() * 256;
+    const h = 1 + nextRand() * 2.5;
+    const alpha = 0.028 + nextRand() * 0.045;
+    ctx.fillStyle = nextRand() > 0.4 ? `rgba(156,123,79,${alpha})` : `rgba(255,253,249,${alpha})`;
+    ctx.fillRect(0, y, 512, h);
+  }
+  for (let i = 0; i < 900; i++) {
+    const x = nextRand() * 512;
+    const y = nextRand() * 256;
+    ctx.fillStyle = "rgba(107,101,92,0.05)";
+    ctx.fillRect(x, y, 2 + nextRand() * 6, 1);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Procedural soft volumetric diagonal skylight beam texture.
+ */
+function createSunbeamTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+
+  const horiz = ctx.createLinearGradient(0, 0, 128, 0);
+  horiz.addColorStop(0, "rgba(255, 251, 240, 0)");
+  horiz.addColorStop(0.28, "rgba(255, 251, 240, 0.22)");
+  horiz.addColorStop(0.5, "rgba(255, 251, 240, 0.34)");
+  horiz.addColorStop(0.72, "rgba(255, 251, 240, 0.22)");
+  horiz.addColorStop(1, "rgba(255, 251, 240, 0)");
+  ctx.fillStyle = horiz;
+  ctx.fillRect(0, 0, 128, 256);
+
+  ctx.globalCompositeOperation = "destination-in";
+  const vert = ctx.createLinearGradient(0, 0, 0, 256);
+  vert.addColorStop(0, "rgba(255,255,255,0.95)");
+  vert.addColorStop(0.55, "rgba(255,255,255,0.45)");
+  vert.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = vert;
+  ctx.fillRect(0, 0, 128, 256);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function TadaoAndoGalleryRoom({ category }: { category: LotCategory }) {
+  const concreteTex = useMemo(() => createAndoConcreteTexture(), []);
+  const travertineTex = useMemo(() => createTravertineTexture(), []);
+  const sunbeamTex = useMemo(() => createSunbeamTexture(), []);
+
+  useEffect(() => {
+    return () => {
+      concreteTex.dispose();
+      travertineTex.dispose();
+      sunbeamTex.dispose();
+    };
+  }, [concreteTex, travertineTex, sunbeamTex]);
+
+  const { plinthW, plinthD, plinthTopY } = stageMetrics(category);
+  // Strict vertical separation (zero coplanar faces):
+  // Floor at -1.96 -> 2cm brushed-bronze shadow reveal [-1.96 .. -1.936] -> monolithic plinth [-1.936 .. plinthTopY]
+  const floorY = -1.96;
+  const revealH = 0.024;
+  const revealCenterY = floorY + revealH / 2;
+  const plinthBottomY = floorY + revealH;
+  const monolithH = Math.max(0.5, plinthTopY - plinthBottomY);
+  const monolithCenterY = plinthBottomY + monolithH / 2;
 
   return (
     <group>
-      <mesh receiveShadow position={[0, plinthTopY - 0.55, 0]}>
-        <boxGeometry args={[w + 0.14, 1.1, d + 0.14]} />
-        <meshStandardMaterial
-          color={theme === "dark" ? "#121013" : "#ded6c8"}
-          roughness={0.42}
-          metalness={0.28}
-        />
-      </mesh>
-      <mesh receiveShadow position={[0, plinthTopY + 0.005, 0]}>
-        <boxGeometry args={[w - 0.04, 0.04, d - 0.04]} />
-        <meshStandardMaterial color={plinthColor} roughness={0.86} metalness={0.05} />
-      </mesh>
-      <mesh position={[0, plinthTopY + 0.032, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[turnRadius, 0.018, 16, 96]} />
-        <meshStandardMaterial color={ringColor} metalness={0.96} roughness={0.2} />
-      </mesh>
-      <mesh position={[0, plinthTopY + 0.025, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[turnRadius * 0.72, 0.007, 10, 80]} />
-        <meshStandardMaterial color={ringColor} metalness={0.92} roughness={0.25} />
-      </mesh>
-      <mesh position={[0, plinthTopY - 0.18, 0]}>
-        <boxGeometry args={[w + 0.18, 0.05, d + 0.18]} />
-        <meshStandardMaterial color={theme === "dark" ? "#4A0E1C" : "#9B7F4E"} metalness={0.55} roughness={0.35} />
+      {/* Rear Tadao Ando Poured-Concrete Wall */}
+      <mesh position={[0, 3.6, -5.8]} receiveShadow>
+        <planeGeometry args={[28, 13]} />
+        <meshStandardMaterial map={concreteTex} roughness={0.86} metalness={0.03} />
       </mesh>
 
-      {/* Reflective Studio Floor */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, plinthTopY - 1.1, 0]} receiveShadow>
-        <circleGeometry args={[28, 72]} />
-        <meshStandardMaterial
-          color={theme === "dark" ? "#0d0d10" : "#e5ddd0"}
-          roughness={theme === "dark" ? 0.22 : 0.45}
-          metalness={theme === "dark" ? 0.62 : 0.12}
+      {/* Side Poured-Concrete Walls */}
+      <mesh position={[-9.2, 3.6, 0.5]} rotation={[0, Math.PI / 2, 0]} receiveShadow>
+        <planeGeometry args={[18, 13]} />
+        <meshStandardMaterial map={concreteTex} roughness={0.88} metalness={0.03} />
+      </mesh>
+      <mesh position={[9.2, 3.6, 0.5]} rotation={[0, -Math.PI / 2, 0]} receiveShadow>
+        <planeGeometry args={[18, 13]} />
+        <meshStandardMaterial map={concreteTex} roughness={0.88} metalness={0.03} />
+      </mesh>
+
+      {/* Warm Travertine Architectural Side Columns */}
+      {[-4.4, 4.4].map((x) => (
+        <mesh key={x} position={[x, 2.8, -4.15]} castShadow receiveShadow>
+          <boxGeometry args={[0.92, 9.6, 1.3]} />
+          <meshStandardMaterial color="#E7E0D4" map={travertineTex} roughness={0.78} metalness={0.04} />
+        </mesh>
+      ))}
+
+      {/* Ceiling Soffit Framing the Skylight Recess */}
+      <mesh position={[0, 6.9, -4.6]} receiveShadow>
+        <boxGeometry args={[22, 0.5, 2.8]} />
+        <meshStandardMaterial map={concreteTex} roughness={0.85} metalness={0.03} />
+      </mesh>
+
+      {/* Pale Honed Travertine Gallery Floor */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, floorY, 0]} receiveShadow>
+        <circleGeometry args={[32, 72]} />
+        <meshStandardMaterial color="#E7E0D4" map={travertineTex} roughness={0.72} metalness={0.04} />
+      </mesh>
+
+      {/* Single Clean Honed Travertine Monolithic Plinth with Recessed 2cm Brushed-Bronze Base Reveal */}
+      <group>
+        <mesh position={[0, revealCenterY, 0]} receiveShadow>
+          <boxGeometry args={[plinthW - 0.16, revealH, plinthD - 0.16]} />
+          <meshStandardMaterial color="#9C7B4F" metalness={0.85} roughness={0.28} />
+        </mesh>
+
+        <mesh position={[0, monolithCenterY, 0]} castShadow receiveShadow>
+          <boxGeometry args={[plinthW, monolithH, plinthD]} />
+          <meshStandardMaterial color="#E7E0D4" map={travertineTex} roughness={0.78} metalness={0.04} />
+        </mesh>
+      </group>
+
+      {/* Diagonal Translucent Skylight Sunbeam Shaft */}
+      <mesh position={[1.4, 2.6, -1.6]} rotation={[0.08, -0.22, 0.42]}>
+        <planeGeometry args={[4.4, 10.5]} />
+        <meshBasicMaterial
+          map={sunbeamTex}
+          transparent
+          opacity={0.4}
+          depthWrite={false}
+          side={THREE.DoubleSide}
         />
       </mesh>
     </group>
@@ -236,18 +307,18 @@ function LotTransitionStage({
 
   useEffect(() => {
     progressRef.current = 0;
-    spinOffsetRef.current = 0.65;
+    spinOffsetRef.current = 0.55;
   }, [lotKey]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    progressRef.current = THREE.MathUtils.lerp(progressRef.current, 1, 1 - Math.exp(-5.2 * dt));
-    spinOffsetRef.current = THREE.MathUtils.lerp(spinOffsetRef.current, 0, 1 - Math.exp(-4.0 * dt));
+    progressRef.current = THREE.MathUtils.lerp(progressRef.current, 1, 1 - Math.exp(-5.4 * dt));
+    spinOffsetRef.current = THREE.MathUtils.lerp(spinOffsetRef.current, 0, 1 - Math.exp(-4.2 * dt));
     if (stageRef.current) {
-      const s = 0.84 + 0.16 * progressRef.current;
+      const s = 0.88 + 0.12 * progressRef.current;
       stageRef.current.scale.setScalar(s);
       stageRef.current.rotation.y = spinOffsetRef.current;
-      stageRef.current.position.y = (1 - progressRef.current) * 0.22;
+      stageRef.current.position.y = (1 - progressRef.current) * 0.16;
     }
   });
 
@@ -261,31 +332,55 @@ function VitrineScene({
   palette,
   modelUrl,
   annotations,
-  theme,
   xray,
   explode,
   labels,
   autoRotate,
   resetSignal,
+  bidPulseSignal = 0,
   authorMode = false,
   draftPin = null,
+  activePinId,
+  onSelectPin,
   onSurfacePick,
-}: GlassVitrineCanvasProps) {
+  onModelLoad,
+  onModelError,
+}: GlassVitrineCanvasProps & {
+  activePinId: string | null;
+  onSelectPin: (pinId: string | null) => void;
+}) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const stageGroupRef = useRef<THREE.Group>(null);
   const camGoalRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const rimLightRef = useRef<THREE.PointLight>(null);
+  const pulseRef = useRef(0);
+
+  useEffect(() => {
+    if (bidPulseSignal > 0) {
+      pulseRef.current = 1.0;
+    }
+  }, [bidPulseSignal]);
 
   useEffect(() => {
     const [cx, cy, cz] = defaultCamera(category);
     camGoalRef.current = {
       pos: new THREE.Vector3(cx, cy, cz),
-      target: new THREE.Vector3(0, category === "cars" ? 0.35 : 0.45, 0),
+      target: new THREE.Vector3(0, category === "cars" ? 0.18 : 0.28, 0),
     };
   }, [lotKey, category, resetSignal]);
 
   useFrame((_, delta) => {
-    if (!camGoalRef.current || !controlsRef.current) return;
     const dt = Math.min(delta, 0.05);
+
+    if (pulseRef.current > 0 && rimLightRef.current) {
+      pulseRef.current = Math.max(0, pulseRef.current - dt / 0.85);
+      const swell = Math.sin(pulseRef.current * Math.PI);
+      rimLightRef.current.intensity = 8 + swell * 42;
+    } else if (rimLightRef.current) {
+      rimLightRef.current.intensity = 8;
+    }
+
+    if (!camGoalRef.current || !controlsRef.current) return;
     const k = 1 - Math.exp(-4.2 * dt);
     const cam = controlsRef.current.object;
     cam.position.lerp(camGoalRef.current.pos, k);
@@ -296,72 +391,106 @@ function VitrineScene({
     }
   });
 
-  const procedural = (() => {
-    if (category === "cars") {
-      return <CollectorCarModel variant={variant} palette={palette} xray={xray} explode={explode} theme={theme} />;
-    }
-    if (category === "jewelry") {
-      return <JewelryModel variant={variant} palette={palette} xray={xray} explode={explode} theme={theme} />;
-    }
-    if (category === "art") {
-      return <FineArtModel variant={variant} palette={palette} xray={xray} explode={explode} theme={theme} />;
-    }
-    return <WatchShowcaseModel variant={variant} palette={palette} xray={xray} explode={explode} theme={theme} />;
-  })();
+  const { plinthTopY, stageY, procScale } = stageMetrics(category);
+
+  // The evening-sale preview can still request a procedural stage without a GLB.
+  const procedural = category === "cars"
+    ? <CollectorCarModel variant={variant} palette={palette} xray={xray} explode={explode} theme="light" />
+    : category === "jewelry"
+      ? <JewelryModel variant={variant} palette={palette} xray={xray} explode={explode} theme="light" />
+      : category === "art"
+        ? <FineArtModel variant={variant} palette={palette} xray={xray} explode={explode} theme="light" />
+        : <WatchShowcaseModel variant={variant} palette={palette} xray={xray} explode={explode} theme="light" />;
 
   const modelNode = modelUrl ? (
-    <GlbModelLoader url={buildApiUrl(modelUrl)} category={category} xray={xray} explode={explode} fallback={procedural} />
-  ) : (
-    procedural
-  );
-
-  const dims = vitrineDimensions(category);
-  const plinthTopY = dims.y - dims.h / 2;
+    <GlbModelLoader
+      url={buildApiUrl(modelUrl)}
+      xray={xray}
+      explode={explode}
+      plinthLocalY={plinthTopY - stageY}
+      onLoad={onModelLoad}
+      onError={onModelError}
+    />
+  ) : <group scale={procScale}>{procedural}</group>;
 
   return (
     <>
-      <fog attach="fog" args={[theme === "dark" ? "#0d0c0f" : "#ebe4d8", 12, 32]} />
+      <color attach="background" args={["#ECE6DB"]} />
+      <fog attach="fog" args={["#ECE6DB", 12, 30]} />
 
-      <ambientLight intensity={theme === "dark" ? 0.34 : 0.62} color={theme === "dark" ? "#f5efe6" : "#ffffff"} />
-      <spotLight
-        position={[3.8, 7.2, 4.4]}
-        angle={0.46}
-        penumbra={0.8}
-        intensity={theme === "dark" ? 56 : 38}
-        color="#fff6e6"
+      <ambientLight intensity={0.78} color="#FFFDF8" />
+
+      {/* Primary Diagonal Skylight Sun */}
+      <directionalLight
+        position={[5.8, 9.6, 4.4]}
+        intensity={2.45}
+        color="#FFF6E5"
         castShadow
         shadow-mapSize={[1024, 1024]}
-      />
-      <pointLight
-        position={[-4.5, 2.6, -3.5]}
-        intensity={theme === "dark" ? 26 : 8}
-        color={theme === "dark" ? "#911f39" : "#d8c4a0"}
-        distance={16}
-      />
-      <pointLight
-        position={[4.2, 1.8, -2.6]}
-        intensity={theme === "dark" ? 16 : 10}
-        color="#C6A76E"
-        distance={14}
-      />
-      <pointLight
-        position={[0, dims.y + dims.h / 2 - 0.18, 0]}
-        intensity={theme === "dark" ? 6.5 : 4.5}
-        color="#fff4df"
-        distance={7}
+        shadow-camera-near={1}
+        shadow-camera-far={24}
+        shadow-camera-left={-6}
+        shadow-camera-right={6}
+        shadow-camera-top={6}
+        shadow-camera-bottom={-6}
+        shadow-bias={-0.0005}
       />
 
+      {/* Focused Overhead Gallery Spot */}
+      <spotLight
+        position={[3.2, 8.2, 3.0]}
+        angle={0.44}
+        penumbra={0.82}
+        intensity={36}
+        color="#FFF5E0"
+      />
+
+      {/* Warm Stone Bounce Fill */}
+      <pointLight position={[-4.8, 1.8, 2.2]} intensity={10} color="#F4EAE0" distance={15} />
+
+      {/* WebSocket Live Bid Brushed-Bronze Rim Pulse Light */}
+      <pointLight ref={rimLightRef} position={[-3.2, 1.6, -2.4]} intensity={8} color="#C99E5F" distance={12} />
+
+      {/* Studio Softbox Environment (zero external HDR downloads) */}
       <Environment resolution={256} frames={1}>
-        <Lightformer form="rect" intensity={3.2} color="#fff7ea" position={[0, 6, 2]} rotation={[Math.PI / 2, 0, 0]} scale={[12, 4, 1]} />
-        <Lightformer form="rect" intensity={2.2} color="#C6A76E" position={[6, 2.5, 0]} rotation={[0, -Math.PI / 2, 0]} scale={[7, 7, 1]} />
-        <Lightformer form="rect" intensity={1.8} color={theme === "dark" ? "#6B1629" : "#ede6d8"} position={[-6, 1.5, -2]} rotation={[0, Math.PI / 2, 0]} scale={[8, 6, 1]} />
-        <Lightformer form="ring" intensity={1.4} color="#ffffff" position={[0, 3.2, 6]} scale={5} />
+        <Lightformer
+          form="rect"
+          intensity={3.2}
+          color="#FFF8EB"
+          position={[0, 7.6, 0]}
+          rotation={[Math.PI / 2, 0, 0]}
+          scale={[12, 3.2, 1]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={2.1}
+          color="#F3F7FC"
+          position={[-7, 2.5, 1]}
+          rotation={[0, Math.PI / 2, 0]}
+          scale={[9, 6, 1]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={2.2}
+          color="#F5F8FC"
+          position={[7, 2.5, 1]}
+          rotation={[0, -Math.PI / 2, 0]}
+          scale={[9, 6, 1]}
+        />
+        <Lightformer
+          form="rect"
+          intensity={1.9}
+          color="#D8BA85"
+          position={[0, 3.2, -5.5]}
+          scale={[10, 1.8, 1]}
+        />
       </Environment>
 
-      <GlassVitrineCase category={category} theme={theme} explode={explode} />
+      <TadaoAndoGalleryRoom category={category} />
+
       <group
         ref={stageGroupRef}
-        position={[0, 0.25, 0]}
+        position={[0, stageY, 0]}
         onClick={(e) => {
           if (!authorMode || !onSurfacePick || !stageGroupRef.current) return;
           e.stopPropagation();
@@ -376,19 +505,19 @@ function VitrineScene({
             visible={labels}
             explode={explode}
             draftPin={draftPin}
+            activePinId={activePinId}
+            onSelectPin={onSelectPin}
           />
         </LotTransitionStage>
       </group>
 
-      <VitrinePlinth theme={theme} category={category} />
-
       <ContactShadows
-        position={[0, plinthTopY + 0.03, 0]}
-        opacity={theme === "dark" ? 0.68 : 0.36}
-        scale={category === "cars" ? 6 : 4}
-        blur={2.2}
+        position={[0, plinthTopY + 0.002, 0]}
+        opacity={0.35}
+        scale={category === "cars" ? 5.6 : 3.6}
+        blur={2.4}
         far={4}
-        color={theme === "dark" ? "#050507" : "#2e2822"}
+        color="#161513"
       />
 
       <OrbitControls
@@ -397,48 +526,101 @@ function VitrineScene({
         enableDamping
         dampingFactor={0.055}
         autoRotate={autoRotate}
-        autoRotateSpeed={0.85}
+        autoRotateSpeed={0.75}
         enablePan={false}
         onStart={() => {
           camGoalRef.current = null;
         }}
         minDistance={category === "cars" ? 3.2 : 2.3}
-        maxDistance={category === "cars" ? 11.5 : 9.0}
+        maxDistance={category === "cars" ? 10.5 : 8.5}
         minPolarAngle={0.22}
-        maxPolarAngle={Math.PI * 0.515}
-        target={[0, category === "cars" ? 0.35 : 0.45, 0]}
+        maxPolarAngle={Math.PI * 0.505}
+        target={[0, category === "cars" ? 0.18 : 0.28, 0]}
       />
     </>
   );
 }
 
 export function GlassVitrineCanvas(props: GlassVitrineCanvasProps) {
+  const { onModelLoad: externalOnModelLoad, onModelError: externalOnModelError } = props;
   const [cx, cy, cz] = defaultCamera(props.category);
+  const [activePinId, setActivePinId] = useState<string | null>(null);
+  const [modelState, setModelState] = useState<"loading" | "loaded" | "error">(
+    props.modelUrl ? "loading" : "loaded",
+  );
+  const [modelErrorMsg, setModelErrorMsg] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const onModelLoad = useCallback(() => {
+    setModelErrorMsg(null);
+    setModelState("loaded");
+    externalOnModelLoad?.();
+  }, [externalOnModelLoad]);
+  const onModelError = useCallback(
+    (error: Error) => {
+      setModelErrorMsg(error?.message || "Failed to load .glb asset.");
+      setModelState("error");
+      externalOnModelError?.(error);
+    },
+    [externalOnModelError],
+  );
+
+  useEffect(() => {
+    setActivePinId(null);
+    setModelState(props.modelUrl ? "loading" : "loaded");
+    setModelErrorMsg(null);
+  }, [props.lotKey, props.modelUrl]);
+
+  const retry = () => {
+    if (props.modelUrl) clearGlbModel(buildApiUrl(props.modelUrl));
+    setModelErrorMsg(null);
+    setModelState("loading");
+    setAttempt((n) => n + 1);
+  };
 
   return (
-    <div className="relative w-full h-full studio-backdrop overflow-hidden">
-      <div
-        className="pointer-events-none absolute inset-0 z-10"
-        style={{
-          background:
-            props.theme === "dark"
-              ? "radial-gradient(circle at 50% 48%, transparent 34%, rgba(7,7,9,0.72) 100%)"
-              : "radial-gradient(circle at 50% 48%, transparent 45%, rgba(212,202,186,0.48) 100%)",
-        }}
-      />
+    <div className="relative w-full h-full overflow-hidden">
       <Canvas
+        key={attempt}
         shadows
         dpr={[1, 2]}
         camera={{ position: [cx, cy, cz], fov: 36, near: 0.1, far: 65 }}
+        onPointerMissed={() => setActivePinId(null)}
         gl={{
           antialias: true,
-          alpha: true,
+          alpha: false,
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: props.theme === "dark" ? 1.15 : 1.05,
+          toneMappingExposure: 1.08,
         }}
       >
-        <VitrineScene {...props} />
+        <VitrineScene
+          {...props}
+          onModelLoad={onModelLoad}
+          onModelError={onModelError}
+          activePinId={activePinId}
+          onSelectPin={setActivePinId}
+        />
       </Canvas>
+      {props.modelUrl && modelState === "loading" && (
+        <div role="status" className="pointer-events-none absolute inset-x-0 top-16 text-center text-xs font-mono text-[#6B655C]">Loading 3D model…</div>
+      )}
+      {props.modelUrl && modelState === "error" && (
+        <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#ECE6DB]/95 p-6 text-center">
+          <div className="font-serif uppercase text-3xl text-[#161513]">3D model unavailable</div>
+          <div className="text-xs font-mono text-[#6B655C]">Retry or select 3× Loupe to view the studio photo.</div>
+          {modelErrorMsg && (
+            <div className="max-w-md px-3 py-1.5 bg-[#F8F5EE] border border-[#D8D0C3] text-[10.5px] font-mono text-[#A82424] break-words">
+              {modelErrorMsg}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={retry}
+            className="border border-[#9C7B4F] bg-[#F8F5EE] hover:bg-[#9C7B4F] hover:text-[#F8F5EE] px-4 py-2 text-xs font-mono uppercase transition-colors"
+          >
+            Retry 3D
+          </button>
+        </div>
+      )}
     </div>
   );
 }

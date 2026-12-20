@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect } from "react";
 import { audioEngine } from "../lib/audioEngine";
 
 export type StudioTheme = "dark" | "light";
@@ -13,26 +13,27 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 const STORAGE_KEY = "luxe_studio_theme";
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<StudioTheme>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    return saved === "dark" ? "dark" : "light";
-  });
-
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem(STORAGE_KEY, theme);
-  }, [theme]);
+    document.documentElement.setAttribute("data-theme", "light");
+    document.documentElement.style.backgroundColor = "#F4F0E8";
+    document.documentElement.style.color = "#161513";
+    try {
+      localStorage.setItem(STORAGE_KEY, "light");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
-  const setTheme = (next: StudioTheme) => {
+  const setTheme = () => {
     audioEngine.unlock();
     audioEngine.click();
-    setThemeState(next);
+    document.documentElement.setAttribute("data-theme", "light");
   };
 
-  const toggleTheme = () => setTheme(theme === "dark" ? "light" : "dark");
+  const toggleTheme = () => setTheme();
 
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, setTheme }}>
+    <ThemeContext.Provider value={{ theme: "light", toggleTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );

@@ -250,7 +250,7 @@ export function BidderDashboardPage() {
                       <img
                         src={entry.lot.primary_image_url || ""}
                         alt={entry.lot.title}
-                        className="w-20 h-16 object-cover rounded-sm bg-obsidian shrink-0"
+                        className="w-20 h-16 object-cover border border-[#D8D0C3] bg-[#EAE3D6] shrink-0"
                       />
                       <div className="min-w-0">
                         <div className="font-mono text-[10px] text-[var(--accent-gold-ink)]">{entry.lot.lot_number}</div>

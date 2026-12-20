@@ -2,17 +2,25 @@ import React, { Suspense, useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
-import type { LotCategory } from "../../lib/types";
 
 interface GlbModelProps {
   url: string;
-  category?: LotCategory;
   xray: boolean;
   explode: boolean;
+  plinthLocalY?: number;
+  onLoad?: () => void;
+  onError?: (error: Error) => void;
 }
 
-function LoadedGlb({ url, category = "watches", xray, explode }: GlbModelProps) {
-  const { scene } = useGLTF(url);
+function LoadedGlb({
+  url,
+  xray,
+  explode,
+  plinthLocalY = -0.72,
+  onLoad,
+}: GlbModelProps) {
+  // Use the bundled decoder for Draco-compressed uploads, including offline development.
+  const { scene } = useGLTF(url, `${import.meta.env.BASE_URL}draco/`);
   const groupRef = useRef<THREE.Group>(null);
 
   const { clonedScene, normScale, offset } = useMemo(() => {
@@ -38,8 +46,7 @@ function LoadedGlb({ url, category = "watches", xray, explode }: GlbModelProps) 
     box.getCenter(center);
 
     const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-    const targetSpan = category === "cars" ? 3.1 : 1.95;
-    const scale = targetSpan / maxDim;
+    const scale = 2.2 / maxDim;
 
     // Cache original local coordinates and outward vectors in each mesh's parent local space
     cloned.traverse((child) => {
@@ -69,13 +76,17 @@ function LoadedGlb({ url, category = "watches", xray, explode }: GlbModelProps) 
     return {
       clonedScene: cloned,
       normScale: scale,
-      offset: [-center.x * scale, -box.min.y * scale - 0.15, -center.z * scale] as [
+      offset: [-center.x * scale, -box.min.y * scale + plinthLocalY, -center.z * scale] as [
         number,
         number,
         number,
       ],
     };
-  }, [scene, category]);
+  }, [scene, plinthLocalY]);
+
+  useEffect(() => {
+    onLoad?.();
+  }, [scene, onLoad]);
 
   useEffect(() => {
     clonedScene.traverse((child) => {
@@ -129,10 +140,10 @@ function LoadedGlb({ url, category = "watches", xray, explode }: GlbModelProps) 
 }
 
 class GlbErrorBoundary extends React.Component<
-  { fallback: React.ReactNode; children: React.ReactNode },
+  { onError?: (error: Error) => void; children: React.ReactNode },
   { hasError: boolean }
 > {
-  constructor(props: { fallback: React.ReactNode; children: React.ReactNode }) {
+  constructor(props: { onError?: (error: Error) => void; children: React.ReactNode }) {
     super(props);
     this.state = { hasError: false };
   }
@@ -141,24 +152,40 @@ class GlbErrorBoundary extends React.Component<
     return { hasError: true };
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error("GLB model failed to load", error, info);
+    this.props.onError?.(error);
+  }
+
   render() {
-    if (this.state.hasError) return this.props.fallback;
+    if (this.state.hasError) return null;
     return this.props.children;
   }
 }
 
 export function GlbModelLoader({
   url,
-  category,
   xray,
   explode,
-  fallback,
-}: GlbModelProps & { fallback: React.ReactNode }) {
+  plinthLocalY,
+  onLoad,
+  onError,
+}: GlbModelProps) {
   return (
-    <GlbErrorBoundary fallback={fallback}>
-      <Suspense fallback={fallback}>
-        <LoadedGlb url={url} category={category} xray={xray} explode={explode} />
+    <GlbErrorBoundary key={url} onError={onError}>
+      <Suspense fallback={null}>
+        <LoadedGlb
+          url={url}
+          xray={xray}
+          explode={explode}
+          plinthLocalY={plinthLocalY}
+          onLoad={onLoad}
+        />
       </Suspense>
     </GlbErrorBoundary>
   );
+}
+
+export function clearGlbModel(url: string) {
+  useGLTF.clear(url);
 }

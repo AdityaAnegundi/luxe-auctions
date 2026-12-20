@@ -1,6 +1,11 @@
-import type { SpatialAnnotation } from "./types";
+import type { LotSummary, SpatialAnnotation } from "./types";
 
 export const MAX_SPATIAL_PINS = 12;
+
+export function getLotInspectionCta(lot: Pick<LotSummary, "model_url" | "status">): string {
+  if (lot.model_url) return "Enter 3D Vitrine";
+  return lot.status === "passed" ? "Submit Private Offer" : "Inspect Lot";
+}
 
 export function clampCoordinate(value: number, min = -2.5, max = 2.5): number {
   if (!Number.isFinite(value)) return 0;

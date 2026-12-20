@@ -185,7 +185,7 @@ export function SalonFloorplanSvg({
               width={rw}
               height={rh}
               fill={isActive ? "var(--blueprint-wing-hover)" : "var(--blueprint-wing)"}
-              stroke={isActive ? "var(--accent-gold)" : "var(--blueprint-wall)"}
+              stroke={isActive ? "#9C7B4F" : "var(--blueprint-wall)"}
               strokeWidth={isActive ? 2.2 : 1.5}
               style={{ transition: "fill 240ms ease, stroke 240ms ease" }}
             />
@@ -284,7 +284,7 @@ export function SalonFloorplanSvg({
                 <g transform={`translate(${rx + rw - 24}, ${ry + 33})`}>
                   <text
                     textAnchor="end"
-                    fill={counts.live > 0 ? "var(--accent-bordeaux)" : "var(--text-muted)"}
+                    fill={counts.live > 0 ? "#A82424" : "#6B655C"}
                     fontSize="9"
                     fontFamily="JetBrains Mono, monospace"
                     letterSpacing="1.2"

@@ -90,7 +90,7 @@ export function VerifyCertificatePage() {
         {/* Lot Photo + Key Settlement Metrics */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
           {data.image_url && (
-            <div className="md:col-span-5 overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-obsidian">
+            <div className="md:col-span-5 overflow-hidden border border-[#D8D0C3] bg-[#EAE3D6]">
               <img src={data.image_url} alt={data.lot_title} className="w-full h-56 object-cover" />
             </div>
           )}

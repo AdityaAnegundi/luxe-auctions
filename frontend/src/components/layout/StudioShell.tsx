@@ -706,13 +706,14 @@ export function StudioShell({ children }: StudioShellProps) {
               <VitrineHud
                 xray={xray}
                 explode={explode}
-                labels={labels}
                 autoRotate={autoRotate}
-                onToggleXray={() => setXray((v) => !v)}
+                onToggleOrbit={() => {
+                  setAutoRotate((v) => !v);
+                  setResetSignal((n) => n + 1);
+                }}
                 onToggleExplode={() => setExplode((v) => !v)}
-                onToggleLabels={() => setLabels((v) => !v)}
-                onToggleAutoRotate={() => setAutoRotate((v) => !v)}
-                onResetCamera={() => setResetSignal((n) => n + 1)}
+                onToggleXray={() => setXray((v) => !v)}
+                onOpenLoupe={() => setLabels((v) => !v)}
               />
             </div>
             <div className="pointer-events-auto w-full flex justify-center">

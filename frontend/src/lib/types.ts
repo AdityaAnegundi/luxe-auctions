@@ -481,6 +481,7 @@ export interface EveningSaleStageLot {
   primary_image_url: string | null;
   images: { url: string; alt_text: string }[];
   model_variant: string;
+  model_url: string | null;
   model_palette: Record<string, string>;
   annotations: SpatialAnnotation[];
   starts_at: string | null;

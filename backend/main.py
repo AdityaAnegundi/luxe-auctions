@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import mimetypes
 import time
 import uuid
 from typing import AsyncGenerator
@@ -74,6 +75,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    # Windows may associate .glb with text/plain. Serve binary glTF consistently.
+    mimetypes.add_type("model/gltf-binary", ".glb")
     app = FastAPI(
         title="LuxeAuctions API",
         version="2.0.0",

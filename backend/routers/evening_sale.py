@@ -110,6 +110,7 @@ async def _serialize_stage_lot(session: AsyncSession, lot_id: str) -> Optional[D
         "primary_image_url": primary,
         "images": [{"url": img.url, "alt_text": img.alt_text} for img in lot.images],
         "model_variant": lot.model_variant,
+        "model_url": lot.model_url,
         "model_palette": palette,
         "annotations": annotations,
         "starts_at": lot.starts_at.isoformat() if lot.starts_at else None,

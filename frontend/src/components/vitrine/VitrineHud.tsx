@@ -1,153 +1,165 @@
-import {
-  Crosshair,
-  Layers,
-  Pause,
-  Play,
-  RotateCcw,
-  ScanEye,
-  Tag,
-  Volume2,
-  VolumeX,
-} from "lucide-react";
+import { Box, Crosshair, Image as ImageIcon, Layers, RotateCw, ScanEye, Search } from "lucide-react";
 import { audioEngine } from "../../lib/audioEngine";
-import { useAudio } from "../../context/AudioContext";
 
 interface VitrineHudProps {
+  hasGlb?: boolean;
   xray: boolean;
   explode: boolean;
-  labels: boolean;
   autoRotate: boolean;
+  loupeActive?: boolean;
   canAuthor?: boolean;
   authorMode?: boolean;
-  onToggleXray: () => void;
+  onToggleOrbit: () => void;
   onToggleExplode: () => void;
-  onToggleLabels: () => void;
-  onToggleAutoRotate: () => void;
-  onResetCamera: () => void;
+  onToggleXray: () => void;
+  onOpenLoupe: () => void;
   onToggleAuthor?: () => void;
+  onOpenModelModal?: () => void;
 }
 
 export function VitrineHud({
+  hasGlb = true,
   xray,
   explode,
-  labels,
   autoRotate,
+  loupeActive = false,
   canAuthor = false,
   authorMode = false,
-  onToggleXray,
+  onToggleOrbit,
   onToggleExplode,
-  onToggleLabels,
-  onToggleAutoRotate,
-  onResetCamera,
+  onToggleXray,
+  onOpenLoupe,
   onToggleAuthor,
+  onOpenModelModal,
 }: VitrineHudProps) {
-  const { muted, toggleMute } = useAudio();
-
   const btnClass = (active: boolean) =>
-    `flex items-center gap-1.5 px-3 py-2 rounded-full text-[11px] font-medium tracking-wider uppercase transition-all whitespace-nowrap ${
+    `inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
       active
-        ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border border-[var(--accent-gold)]/70 shadow-lg"
-        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-transparent"
+        ? "bg-[#9C7B4F] text-[#F8F5EE]"
+        : "text-[#161513] hover:bg-[#EAE3D6]/70"
     }`;
 
   return (
-    <div className="glass-hud rounded-full px-2 py-1.5 flex items-center gap-1 flex-wrap justify-center">
-      <button
-        type="button"
-        onClick={() => {
-          audioEngine.unlock();
-          audioEngine.modeToggle("xray", !xray);
-          onToggleXray();
-        }}
-        className={btnClass(xray)}
-        title="Toggle translucent X-Ray inspection"
-      >
-        <ScanEye className="w-3.5 h-3.5" />
-        <span>X-Ray</span>
-      </button>
+    <div className="bg-[#F8F5EE]/94 backdrop-blur-md border border-[#D8D0C3] px-1.5 py-1 flex items-center gap-0.5 flex-wrap justify-center">
+      {hasGlb ? (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.click();
+              onToggleOrbit();
+            }}
+            className={btnClass(!loupeActive)}
+            aria-pressed={!loupeActive}
+            title={loupeActive ? "Return to 3D orbit" : autoRotate ? "Pause 3D orbit rotation" : "Resume 3D orbit rotation"}
+          >
+            <RotateCw className="w-3 h-3" />
+            <span>3D Orbit</span>
+          </button>
 
-      <button
-        type="button"
-        onClick={() => {
-          audioEngine.unlock();
-          audioEngine.modeToggle("explode", !explode);
-          onToggleExplode();
-        }}
-        className={btnClass(explode)}
-        title="Toggle exploded assembly view"
-      >
-        <Layers className="w-3.5 h-3.5" />
-        <span>Explode</span>
-      </button>
+          <span className="h-4 w-px bg-[#D8D0C3]" />
 
-      <button
-        type="button"
-        onClick={() => {
-          audioEngine.unlock();
-          audioEngine.modeToggle("labels", !labels);
-          onToggleLabels();
-        }}
-        className={btnClass(labels)}
-        title="Toggle 3D spatial callout pins"
-      >
-        <Tag className="w-3.5 h-3.5" />
-        <span>Labels</span>
-      </button>
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.modeToggle("explode", !explode);
+              onToggleExplode();
+            }}
+            className={btnClass(explode)}
+            title="Toggle exploded assembly view"
+          >
+            <Layers className="w-3 h-3" />
+            <span>Explode</span>
+          </button>
 
-      {canAuthor && onToggleAuthor && (
-        <button
-          type="button"
-          onClick={() => {
-            audioEngine.unlock();
-            audioEngine.click();
-            onToggleAuthor();
-          }}
-          className={btnClass(authorMode)}
-          title="Click 3D mesh surface to place callout pins"
-        >
-          <Crosshair className="w-3.5 h-3.5" />
-          <span>Author Pins</span>
-        </button>
+          <span className="h-4 w-px bg-[#D8D0C3]" />
+
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.modeToggle("xray", !xray);
+              onToggleXray();
+            }}
+            className={btnClass(xray)}
+            title="Toggle translucent X-Ray inspection"
+          >
+            <ScanEye className="w-3 h-3" />
+            <span>X-Ray</span>
+          </button>
+
+          <span className="h-4 w-px bg-[#D8D0C3]" />
+        </>
+      ) : (
+        <>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono uppercase tracking-[0.16em] text-[#6B655C]">
+            <ImageIcon className="w-3 h-3 text-[#9C7B4F]" />
+            <span>Studio Stage</span>
+          </span>
+          <span className="h-4 w-px bg-[#D8D0C3]" />
+        </>
       )}
 
-      <span className="h-4 w-px bg-[var(--border-subtle)] mx-1 hidden sm:block" />
-
       <button
         type="button"
         onClick={() => {
           audioEngine.unlock();
           audioEngine.click();
-          onToggleAutoRotate();
+          onOpenLoupe();
         }}
-        className={btnClass(false)}
-        title={autoRotate ? "Pause turntable rotation" : "Resume turntable rotation"}
+        className={btnClass(loupeActive)}
+        aria-pressed={loupeActive}
+        title={
+          hasGlb
+            ? loupeActive
+              ? "Return to interactive 3D Vitrine"
+              : "Toggle hero stage to 2D 3× Optical Loupe"
+            : "Toggle 3× Optical Loupe on stage"
+        }
       >
-        {autoRotate ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-        <span className="hidden md:inline">{autoRotate ? "Pause" : "Rotate"}</span>
+        <Search className="w-3 h-3" />
+        <span>3× Loupe</span>
       </button>
 
-      <button
-        type="button"
-        onClick={() => {
-          audioEngine.unlock();
-          audioEngine.click();
-          onResetCamera();
-        }}
-        className={btnClass(false)}
-        title="Reset camera angle"
-      >
-        <RotateCcw className="w-3.5 h-3.5" />
-        <span className="hidden md:inline">Reset</span>
-      </button>
+      {hasGlb && canAuthor && onToggleAuthor && (
+        <>
+          <span className="h-4 w-px bg-[#D8D0C3]" />
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.click();
+              onToggleAuthor();
+            }}
+            className={btnClass(authorMode)}
+            title="Click 3D surface to author spatial pins"
+          >
+            <Crosshair className="w-3 h-3" />
+            <span>Author Pins</span>
+          </button>
+        </>
+      )}
 
-      <button
-        type="button"
-        onClick={toggleMute}
-        className={btnClass(!muted)}
-        title={muted ? "Unmute saleroom audio" : "Mute saleroom audio"}
-      >
-        {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-      </button>
+      {canAuthor && onOpenModelModal && (
+        <>
+          <span className="h-4 w-px bg-[#D8D0C3]" />
+          <button
+            type="button"
+            onClick={() => {
+              audioEngine.unlock();
+              audioEngine.click();
+              onOpenModelModal();
+            }}
+            className={btnClass(false)}
+            title={hasGlb ? "Replace or reset custom .GLB 3D mesh" : "Upload 3D .GLB model for interactive WebGL view"}
+          >
+            <Box className="w-3 h-3 text-[#9C7B4F]" />
+            <span>{hasGlb ? "3D .GLB" : "Upload 3D .GLB"}</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }

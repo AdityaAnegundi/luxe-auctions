@@ -57,9 +57,10 @@ async def test_glb_upload_serving_replace_and_delete_reset(client):
         assert disk_file1.is_file()
         created_files.append(disk_file1)
 
-        # Static file mount serves exact uploaded bytes
+        # Static file mount serves exact uploaded bytes with glTF-binary MIME type
         served = await client.get(model_url1)
         assert served.status_code == 200
+        assert served.headers.get("content-type", "").startswith("model/gltf-binary")
         assert served.content == valid_glb
 
         # House Admin replaces the model -> previous .glb cleaned up from disk

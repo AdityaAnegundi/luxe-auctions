@@ -180,7 +180,7 @@ export function DatabaseExplorer({ onDataReset }: { onDataReset?: () => void }) 
                   <Table2 className={`w-3.5 h-3.5 shrink-0 ${active ? "text-[#DFC89B]" : "text-[var(--accent-gold)]"}`} />
                   {t.name}
                 </span>
-                <span className={`font-mono text-[10.5px] px-1.5 py-0.5 rounded ${active ? "bg-black/25 text-[#DFC89B]" : "bg-[var(--bg-subtle)] text-[var(--accent-gold-ink)]"}`}>
+                <span className={`font-mono text-[10.5px] px-1.5 py-0.5 ${active ? "bg-[#F8F5EE]/20 text-[#F8F5EE]" : "bg-[#F4F0E8] text-[#7D6038]"}`}>
                   {t.row_count}
                 </span>
               </button>

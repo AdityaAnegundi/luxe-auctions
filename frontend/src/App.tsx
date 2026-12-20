@@ -28,89 +28,104 @@ export default function App() {
       <ThemeProvider>
         <CurrencyProvider>
           <AudioProvider>
-          <AuthProvider>
-            <ToastProvider>
-              <CompareProvider>
-              <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-                <StudioTopBar />
-                <CommandPalette />
-                <CompareDrawer />
-                <Routes>
-                  {/* Full-bleed interactive Lot Location Map Explorer */}
-                  <Route path="/" element={<LotMapPage />} />
-                  {/* Live Evening Sale Auctioneer Stage */}
-                  <Route
-                    path="/evening-sale"
-                    element={
-                      <Suspense
-                        fallback={
-                          <main className="pt-28 text-center font-serif text-2xl text-[var(--text-muted)]">
-                            Entering Geneva Evening Saleroom…
+            <AuthProvider>
+              <ToastProvider>
+                <CompareProvider>
+                  <div className="min-h-screen bg-[#F4F0E8] text-[#161513]">
+                    <StudioTopBar />
+                    <CommandPalette />
+                    <CompareDrawer />
+                    <Routes>
+                      {/* Default Landing View: Architectural Travertine Niche Catalogue */}
+                      <Route
+                        path="/"
+                        element={
+                          <main className="pt-14">
+                            <CatalogPage />
                           </main>
                         }
-                      >
-                        <EveningSalePage />
-                      </Suspense>
-                    }
-                  />
-                  {/* Magazine-grade editorial Lot Detail + framed 3D Glass Vitrine */}
-                  <Route path="/lots/:lotId" element={<LotDetailPage />} />
-                  {/* Public SHA-256 Certificate Verification Page */}
-                  <Route
-                    path="/verify/:certHash"
-                    element={
-                      <main className="pt-16">
-                        <VerifyCertificatePage />
-                      </main>
-                    }
-                  />
-                  {/* Clean editorial secondary pages */}
-                  <Route
-                    path="/catalog"
-                    element={
-                      <main className="pt-16">
-                        <CatalogPage />
-                      </main>
-                    }
-                  />
-                  <Route
-                    path="/login"
-                    element={
-                      <main className="pt-16">
-                        <LoginPage />
-                      </main>
-                    }
-                  />
-                  <Route
-                    path="/dashboard"
-                    element={
-                      <main className="pt-16">
-                        <BidderDashboardPage />
-                      </main>
-                    }
-                  />
-                  <Route
-                    path="/consignor"
-                    element={
-                      <main className="pt-16">
-                        <ConsignorPage />
-                      </main>
-                    }
-                  />
-                  <Route
-                    path="/admin"
-                    element={
-                      <main className="pt-16">
-                        <AdminPage />
-                      </main>
-                    }
-                  />
-                  <Route path="*" element={<LotMapPage />} />
-                </Routes>
-              </div>
-              </CompareProvider>
-            </ToastProvider>
-          </AuthProvider>
+                      />
+                      <Route
+                        path="/catalog"
+                        element={
+                          <main className="pt-14">
+                            <CatalogPage />
+                          </main>
+                        }
+                      />
+                      {/* Daylight Architectural Salon Floorplan & Global Vaults Map */}
+                      <Route path="/salon" element={<LotMapPage />} />
+                      {/* Live Evening Sale Auctioneer Stage */}
+                      <Route
+                        path="/evening-sale"
+                        element={
+                          <Suspense
+                            fallback={
+                              <main className="pt-28 text-center font-serif text-2xl text-[#6B655C]">
+                                Entering Geneva Evening Saleroom…
+                              </main>
+                            }
+                          >
+                            <EveningSalePage />
+                          </Suspense>
+                        }
+                      />
+                      {/* Full-bleed Tadao Ando Monolith 3D Stage */}
+                      <Route path="/lots/:lotId" element={<LotDetailPage />} />
+                      {/* Public SHA-256 Certificate Verification Page */}
+                      <Route
+                        path="/verify/:certHash"
+                        element={
+                          <main className="pt-14">
+                            <VerifyCertificatePage />
+                          </main>
+                        }
+                      />
+                      <Route
+                        path="/login"
+                        element={
+                          <main className="pt-14">
+                            <LoginPage />
+                          </main>
+                        }
+                      />
+                      <Route
+                        path="/dashboard"
+                        element={
+                          <main className="pt-14">
+                            <BidderDashboardPage />
+                          </main>
+                        }
+                      />
+                      <Route
+                        path="/consignor"
+                        element={
+                          <main className="pt-14">
+                            <ConsignorPage />
+                          </main>
+                        }
+                      />
+                      <Route
+                        path="/admin"
+                        element={
+                          <main className="pt-14">
+                            <AdminPage />
+                          </main>
+                        }
+                      />
+                      <Route
+                        path="*"
+                        element={
+                          <main className="pt-14">
+                            <CatalogPage />
+                          </main>
+                        }
+                      />
+                    </Routes>
+                  </div>
+                </CompareProvider>
+              </ToastProvider>
+            </AuthProvider>
           </AudioProvider>
         </CurrencyProvider>
       </ThemeProvider>

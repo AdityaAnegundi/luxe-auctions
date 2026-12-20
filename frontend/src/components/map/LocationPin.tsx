@@ -30,12 +30,12 @@ export function LocationPin({
   // Palette per status state — crisp & legible on both Warm Alabaster and Obsidian
   const coreClass =
     state === "closing_soon"
-      ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[#DFC89B] shadow-[0_6px_20px_-4px_rgba(92,20,38,0.65)]"
+      ? "bg-[#A82424] text-[#F8F5EE] border-[#F8F5EE]"
       : state === "live"
-        ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)] shadow-[0_6px_18px_-4px_rgba(92,20,38,0.5)]"
+        ? "bg-[#A82424] text-[#F8F5EE] border-[#D8D0C3]"
         : state === "upcoming"
-          ? "bg-[var(--bg-elevated)] text-[var(--accent-gold-ink)] border-[var(--accent-gold)] shadow-[0_4px_14px_-4px_rgba(24,24,27,0.2)]"
-          : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border-[var(--border-strong)] opacity-85";
+          ? "bg-[#F8F5EE] text-[#9C7B4F] border-[#9C7B4F]"
+          : "bg-[#F8F5EE] text-[#6B655C] border-[#D8D0C3] opacity-90";
 
   return (
     <div
@@ -64,22 +64,22 @@ export function LocationPin({
         {state === "closing_soon" && (
           <>
             <span
-              className="absolute inset-0 rounded-full border-2 border-[var(--accent-bordeaux)] animate-pin-urgent pointer-events-none"
+              className="absolute inset-0 rounded-full border-2 border-[#A82424] animate-pin-urgent pointer-events-none"
             />
             <span
-              className="absolute inset-0.5 rounded-full border border-[var(--accent-gold)] animate-pin-pulse pointer-events-none"
+              className="absolute inset-0.5 rounded-full border border-[#9C7B4F] animate-pin-pulse pointer-events-none"
             />
           </>
         )}
         {state === "live" && (
           <span
-            className="absolute inset-0 rounded-full border border-[var(--accent-gold)] animate-pin-pulse pointer-events-none"
+            className="absolute inset-0 rounded-full border border-[#A82424]/70 animate-pin-pulse pointer-events-none"
           />
         )}
 
         {/* Active selection crosshair ring */}
         {active && (
-          <span className="absolute -inset-1.5 rounded-full border border-[var(--accent-gold)] pointer-events-none" />
+          <span className="absolute -inset-1.5 rounded-full border border-[#9C7B4F] pointer-events-none" />
         )}
 
         {/* Numbered Architectural Disc */}

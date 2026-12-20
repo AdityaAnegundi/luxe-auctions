@@ -10,7 +10,7 @@ interface MacroLoupeProps {
 
 /**
  * Jeweler's 3x optical macro loupe overlay for studio lot photography.
- * Tracks cursor or touch position smoothly inside a champagne-gold circular lens.
+ * Tracks cursor or touch position smoothly inside a brushed-bronze circular lens.
  */
 export function MacroLoupe({ src, alt, className = "" }: MacroLoupeProps) {
   const [active, setActive] = useState(false);
@@ -57,7 +57,7 @@ export function MacroLoupe({ src, alt, className = "" }: MacroLoupeProps) {
         }
       }}
       onTouchEnd={() => setHovering(false)}
-      className={`relative overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-obsidian select-none ${
+      className={`relative overflow-hidden border border-[#D8D0C3] bg-[#EAE3D6] select-none ${
         active && hovering ? "cursor-none" : ""
       }`}
     >
@@ -86,10 +86,10 @@ export function MacroLoupe({ src, alt, className = "" }: MacroLoupeProps) {
             return next;
           });
         }}
-        className={`absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-mono uppercase tracking-[0.14em] border transition-colors ${
+        className={`absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-mono uppercase tracking-[0.16em] border transition-colors ${
           active
-            ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)] shadow-lg"
-            : "bg-black/55 backdrop-blur-md text-[#DFC89B] border-white/20 hover:border-[var(--accent-gold)]"
+            ? "bg-[#9C7B4F] text-[#F8F5EE] border-[#9C7B4F]"
+            : "bg-[#F8F5EE]/92 backdrop-blur-md text-[#161513] border-[#D8D0C3] hover:border-[#9C7B4F]"
         }`}
         aria-pressed={active}
       >
@@ -112,13 +112,13 @@ export function MacroLoupe({ src, alt, className = "" }: MacroLoupeProps) {
               lensSize / 2
             )}px`,
           }}
-          className="pointer-events-none absolute z-30 rounded-full border-2 border-[#C6A76E] shadow-[0_14px_38px_rgba(0,0,0,0.65),inset_0_0_24px_rgba(0,0,0,0.35)] overflow-hidden"
+          className="pointer-events-none absolute z-30 rounded-full border-2 border-[#9C7B4F] overflow-hidden"
         >
-          {/* Delicate Jeweler's Crosshair Reticle */}
-          <div className="absolute inset-x-0 top-1/2 h-px bg-[#DFC89B]/35" />
-          <div className="absolute inset-y-0 left-1/2 w-px bg-[#DFC89B]/35" />
-          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-[#DFC89B]/75" />
-          <span className="absolute bottom-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-black/70 text-[8.5px] font-mono tracking-[0.18em] text-[#DFC89B]">
+          {/* Jeweler's Crosshair Reticle */}
+          <div className="absolute inset-x-0 top-1/2 h-px bg-[#9C7B4F]/45" />
+          <div className="absolute inset-y-0 left-1/2 w-px bg-[#9C7B4F]/45" />
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border border-[#9C7B4F]" />
+          <span className="absolute bottom-2.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 bg-[#F8F5EE]/90 border border-[#D8D0C3] text-[8.5px] font-mono tracking-[0.18em] text-[#161513]">
             3.0×
           </span>
         </div>

@@ -40,49 +40,43 @@ interface FeedItem {
   id: string;
   label: string;
   detail: string;
-  tone: "gold" | "bordeaux" | "neutral";
+  tone: "gold" | "crimson" | "neutral";
   ts: string;
 }
 
 const CALL_META: Record<
   EveningSaleCallStage,
-  { title: string; subtitle: string; badgeCls: string; urgent: boolean }
+  { title: string; subtitle: string; badgeCls: string }
 > = {
   on_the_block: {
     title: "ON THE BLOCK",
     subtitle: "Floor, telephone & digital paddles open",
-    badgeCls: "bg-[var(--bg-elevated)] text-[var(--text-primary)] border-[var(--border-gold)]",
-    urgent: false,
+    badgeCls: "bg-[#F8F5EE] text-[#161513] border-[#D8D0C3]",
   },
   going_once: {
     title: "GOING ONCE",
     subtitle: "First call from the Geneva rostrum",
-    badgeCls: "bg-[var(--accent-gold)]/18 text-[var(--accent-gold-ink)] border-[var(--accent-gold)]",
-    urgent: false,
+    badgeCls: "bg-[#9C7B4F]/15 text-[#7D6038] border-[#9C7B4F]",
   },
   going_twice: {
     title: "GOING TWICE",
     subtitle: "Second call — final bids invited",
-    badgeCls: "bg-[var(--accent-bordeaux)]/85 text-[#F6F2EB] border-[var(--accent-gold)]",
-    urgent: true,
+    badgeCls: "bg-[#A82424]/10 text-[#A82424] border-[#A82424]",
   },
   fair_warning: {
     title: "FAIR WARNING",
     subtitle: "Gavel poised — last instant to raise paddle",
-    badgeCls: "bg-[var(--accent-bordeaux)] text-[#DFC89B] border-[#DFC89B] animate-pulse",
-    urgent: true,
+    badgeCls: "bg-[#A82424] text-[#F8F5EE] border-[#A82424] animate-pulse",
   },
   hammer_down: {
     title: "HAMMER DOWN — SOLD",
     subtitle: "Settled atomically with escrow & SHA-256 certificate",
-    badgeCls: "bg-[var(--accent-gold)] text-[#141416] border-[var(--accent-gold)]",
-    urgent: false,
+    badgeCls: "bg-[#9C7B4F] text-[#F8F5EE] border-[#9C7B4F]",
   },
   passed: {
     title: "PASSED — PRIVATE TREATY",
     subtitle: "Lot closed below reserve — open for Private Treaty negotiation",
-    badgeCls: "bg-[var(--bg-subtle)] text-[var(--accent-bordeaux)] border-[var(--accent-bordeaux)]/45",
-    urgent: false,
+    badgeCls: "bg-[#F4F0E8] text-[#9C7B4F] border-[#9C7B4F]",
   },
 };
 
@@ -100,6 +94,7 @@ export function EveningSalePage() {
   const [bidBusy, setBidBusy] = useState(false);
   const [adminBusy, setAdminBusy] = useState(false);
   const [simRunning, setSimRunning] = useState(false);
+  const [bidPulseSignal, setBidPulseSignal] = useState(0);
   const [paddleFlash, setPaddleFlash] = useState<{
     handle: string;
     amountCents: number;
@@ -119,7 +114,7 @@ export function EveningSalePage() {
           (ev.metadata?.label as string) ||
           (ev.metadata?.lot_number as string) ||
           "Saleroom activity recorded",
-        tone: ev.action.includes("closed") || ev.action.includes("call") ? "bordeaux" : "neutral",
+        tone: ev.action.includes("closed") || ev.action.includes("call") ? "crimson" : "neutral",
         ts: ev.created_at,
       }));
       setFeed(initialFeed);
@@ -150,7 +145,7 @@ export function EveningSalePage() {
               id: `${Date.now()}-call`,
               label: (payload.label as string) || callStage.toUpperCase(),
               detail: "Auctioneer Stage Call",
-              tone: callStage === "fair_warning" || callStage === "going_twice" ? "bordeaux" : "gold",
+              tone: callStage === "fair_warning" || callStage === "going_twice" ? "crimson" : "gold",
               ts: env.server_now,
             },
             ...prev.slice(0, 11),
@@ -159,6 +154,7 @@ export function EveningSalePage() {
           const handle = String(payload.paddle_handle || "Paddle");
           const amountCents = Number(payload.current_price_cents || 0);
           audioEngine.bidChime(false);
+          setBidPulseSignal((n) => n + 1);
           setPaddleFlash({ handle, amountCents });
           window.setTimeout(() => setPaddleFlash(null), 2600);
           setState((prev) => {
@@ -216,6 +212,10 @@ export function EveningSalePage() {
   }, [loadState]);
 
   const activeLot = state?.active_lot || null;
+  useEffect(() => {
+    setViewMode(activeLot?.model_url ? "vitrine" : "studio");
+    setXray(false);
+  }, [activeLot?.id, activeLot?.model_url]);
   const session = state?.session || null;
   const remainingMs = useCountdown(activeLot?.ends_at || null);
   const callStage: EveningSaleCallStage = session?.call_stage || "on_the_block";
@@ -255,7 +255,7 @@ export function EveningSalePage() {
       pushToast({
         tone: "gold",
         title: "Sign in to raise your paddle",
-        message: "Use the Demo Switcher in the top bar to place live bids.",
+        message: "Use the Account switcher in the top bar to place live bids.",
       });
       return;
     }
@@ -274,6 +274,7 @@ export function EveningSalePage() {
         }),
       });
       audioEngine.bidChime(true);
+      setBidPulseSignal((n) => n + 1);
       setNeedsMfaPrompt(false);
       setMfaCode("");
       pushToast({
@@ -326,35 +327,35 @@ export function EveningSalePage() {
   const isSaleLive = session?.status === "live";
 
   return (
-    <div className="min-h-screen bg-[var(--bg-canvas)] pt-20 pb-20">
+    <div className="min-h-screen bg-[#F4F0E8] text-[#161513] pt-20 pb-20">
       <div className="max-w-7xl mx-auto px-4 md:px-8 space-y-6">
         {/* TOP HEADER & STAGE STATUS BANNER */}
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-[#D8D0C3]">
           <div>
             <div className="flex items-center gap-2.5">
               <span
-                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-[0.16em] border ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-[0.16em] border ${
                   isSaleLive
-                    ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
-                    : "bg-[var(--bg-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]"
+                    ? "bg-[#A82424] text-[#F8F5EE] border-[#A82424]"
+                    : "bg-[#F8F5EE] text-[#6B655C] border-[#D8D0C3]"
                 }`}
               >
-                <Radio className={`w-3 h-3 ${isSaleLive ? "animate-pulse text-[#DFC89B]" : ""}`} />
+                <Radio className={`w-3 h-3 ${isSaleLive ? "animate-pulse" : ""}`} />
                 {isSaleLive ? "Evening Sale Live" : session?.status === "ended" ? "Sale Concluded" : "Saleroom Standing By"}
               </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase text-[#6B655C]">
                 {wsStatus === "connected" ? (
                   <>
-                    <Wifi className="w-3 h-3 text-[var(--accent-gold-ink)]" /> Stage WS Live
+                    <Wifi className="w-3 h-3 text-[#9C7B4F]" /> Stage WS Live
                   </>
                 ) : (
                   <>
-                    <WifiOff className="w-3 h-3" /> {wsStatus}
+                    <WifiOff className="w-3 h-3 text-[#A82424]" /> {wsStatus}
                   </>
                 )}
               </span>
             </div>
-            <h1 className="font-serif text-3xl md:text-5xl text-[var(--text-primary)] mt-2">
+            <h1 className="font-serif uppercase tracking-[0.04em] text-3xl md:text-5xl text-[#161513] mt-2">
               {session?.title || "Geneva Autumn Evening Sale"}
             </h1>
           </div>
@@ -367,9 +368,9 @@ export function EveningSalePage() {
                     type="button"
                     disabled={adminBusy}
                     onClick={() => handleAdminAction("/api/v1/evening-sale/start", { title: "Geneva Autumn Evening Sale" }, "on_the_block")}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--accent-bordeaux)] hover:bg-[var(--accent-bordeaux-hover)] text-[#F6F2EB] border border-[var(--accent-gold)] text-[11px] font-mono uppercase tracking-[0.16em] transition-colors"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-[10.5px] font-mono uppercase tracking-[0.18em] transition-colors"
                   >
-                    <Gavel className="w-3.5 h-3.5 text-[#DFC89B]" />
+                    <Gavel className="w-3.5 h-3.5" />
                     Commence Live Evening Sale
                   </button>
                 ) : (
@@ -377,7 +378,7 @@ export function EveningSalePage() {
                     type="button"
                     disabled={adminBusy}
                     onClick={() => handleAdminAction("/api/v1/evening-sale/stop")}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--danger-border)] text-[var(--danger-text)] text-[10.5px] font-mono uppercase tracking-[0.14em] hover:bg-[var(--danger-bg)] transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2 border border-[#A82424] text-[#A82424] hover:bg-[#A82424]/8 text-[10.5px] font-mono uppercase tracking-[0.14em] transition-colors"
                   >
                     <Square className="w-3 h-3" /> End Sale
                   </button>
@@ -386,7 +387,7 @@ export function EveningSalePage() {
             )}
             <Link
               to="/catalog"
-              className="px-4 py-2 rounded-full border border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[10.5px] font-mono uppercase tracking-[0.14em] text-[var(--text-secondary)]"
+              className="px-4 py-2 border border-[#D8D0C3] bg-[#F8F5EE] hover:border-[#9C7B4F] text-[10.5px] font-mono uppercase tracking-[0.16em] text-[#161513]"
             >
               Full Catalogue
             </Link>
@@ -395,40 +396,40 @@ export function EveningSalePage() {
 
         {/* STAGE CONTENT */}
         {loading ? (
-          <div className="p-16 text-center rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-serif text-2xl text-[var(--text-muted)]">
+          <div className="p-16 text-center border border-[#D8D0C3] bg-[#F8F5EE] font-serif uppercase text-2xl text-[#6B655C]">
             Preparing Saleroom Rostrum…
           </div>
         ) : !activeLot || !isSaleLive ? (
-          <div className="rounded-sm border border-[var(--border-gold)] bg-[var(--bg-elevated)] p-10 md:p-14 text-center space-y-5">
-            <div className="w-12 h-12 mx-auto rounded-full bg-[var(--accent-bordeaux)]/15 border border-[var(--border-gold)] flex items-center justify-center">
-              <Gavel className="w-5 h-5 text-[var(--accent-bordeaux)]" />
+          <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-10 md:p-14 text-center space-y-5">
+            <div className="w-12 h-12 mx-auto bg-[#F4F0E8] border border-[#D8D0C3] flex items-center justify-center">
+              <Gavel className="w-5 h-5 text-[#9C7B4F]" />
             </div>
-            <h2 className="font-serif text-3xl text-[var(--text-primary)]">
+            <h2 className="font-serif uppercase text-3xl text-[#161513]">
               {session?.status === "ended"
                 ? "This Evening Sale session has concluded."
                 : "The Geneva Rostrum is ready for opening gavel."}
             </h2>
-            <p className="max-w-xl mx-auto text-sm text-[var(--text-secondary)]">
+            <p className="max-w-xl mx-auto text-sm text-[#6B655C]">
               {user?.role === "admin"
                 ? "Click Commence Live Evening Sale above to queue live catalogue lots onto the block with real-time synchronized stage calls, escalating Web Audio bells, and atomic hammer settlement."
-                : "Switch to House Admin via the top-bar Demo Switcher to call lots from the rostrum, or remain on this channel to receive live auctioneer broadcasts."}
+                : "Switch to House Admin via the top-bar Account switcher to call lots from the rostrum, or remain on this channel to receive live auctioneer broadcasts."}
             </p>
             {user?.role === "admin" && (
               <button
                 type="button"
                 disabled={adminBusy}
                 onClick={() => handleAdminAction("/api/v1/evening-sale/start", { title: "Geneva Autumn Evening Sale" }, "on_the_block")}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[var(--accent-bordeaux)] text-[#F6F2EB] border border-[var(--accent-gold)] text-xs font-mono uppercase tracking-[0.16em]"
+                className="inline-flex items-center gap-2 px-6 py-3 bg-[#9C7B4F] hover:bg-[#85663E] text-[#F8F5EE] text-xs font-mono uppercase tracking-[0.18em]"
               >
-                <Sparkles className="w-4 h-4 text-[#DFC89B]" /> Launch Evening Sale Now
+                <Sparkles className="w-4 h-4" /> Launch Evening Sale Now
               </button>
             )}
           </div>
         ) : (
           <>
-            {/* BOLD AUCTIONEER CALL MARQUEE */}
+            {/* AUCTIONEER CALL MARQUEE */}
             <div
-              className={`rounded-sm border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition-all ${callInfo.badgeCls}`}
+              className={`border px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 transition-all ${callInfo.badgeCls}`}
             >
               <div className="flex items-center gap-3">
                 <Gavel className="w-5 h-5 shrink-0" />
@@ -446,18 +447,15 @@ export function EveningSalePage() {
 
             {/* MAIN STAGE GRID */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* LEFT: HERO STAGE VISUAL (STUDIO OR 3D VITRINE) */}
+              {/* LEFT: HERO STAGE VISUAL (STUDIO OR 3D MONOLITH) */}
               <div className="lg:col-span-7 space-y-4">
-                <div className="relative rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] overflow-hidden aspect-[4/3]">
+                <div className="relative border border-[#D8D0C3] bg-[#EAE3D6] overflow-hidden aspect-[4/3]">
                   {viewMode === "vitrine" ? (
-                    <VitrineErrorBoundary
-                      fallbackImageUrl={activeLot.primary_image_url}
-                      title={activeLot.title}
-                    >
+                    <VitrineErrorBoundary key={activeLot.id + (activeLot.model_url || "")}>
                       <Suspense
                         fallback={
-                          <div className="w-full h-full flex items-center justify-center font-serif text-xl text-[var(--text-muted)]">
-                            Initializing 3D Glass Vitrine…
+                          <div className="w-full h-full flex items-center justify-center font-serif text-xl text-[#6B655C]">
+                            Illuminating Monolith Stage…
                           </div>
                         }
                       >
@@ -466,7 +464,7 @@ export function EveningSalePage() {
                           category={activeLot.category}
                           variant={activeLot.model_variant}
                           palette={activeLot.model_palette}
-                          modelUrl={null}
+                          modelUrl={activeLot.model_url}
                           annotations={activeLot.annotations || []}
                           theme={theme}
                           xray={xray}
@@ -474,6 +472,7 @@ export function EveningSalePage() {
                           labels={false}
                           autoRotate
                           resetSignal={0}
+                          bidPulseSignal={bidPulseSignal}
                         />
                       </Suspense>
                     </VitrineErrorBoundary>
@@ -487,26 +486,26 @@ export function EveningSalePage() {
 
                   {/* PADDLE RAISE FLASH OVERLAY */}
                   {paddleFlash && (
-                    <div className="absolute top-4 left-4 right-4 z-20 px-4 py-2.5 rounded-sm bg-[var(--accent-bordeaux)]/95 text-[#F6F2EB] border border-[var(--accent-gold)] flex items-center justify-between shadow-lg animate-bounce">
+                    <div className="absolute top-4 left-4 right-4 z-20 px-4 py-2.5 bg-[#9C7B4F] text-[#F8F5EE] border border-[#F8F5EE]/40 flex items-center justify-between">
                       <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em]">
-                        <Hand className="w-4 h-4 text-[#DFC89B]" />
+                        <Hand className="w-4 h-4" />
                         Paddle Raised · {paddleFlash.handle}
                       </div>
-                      <span className="font-serif text-lg text-[#DFC89B]">
+                      <span className="font-serif text-lg">
                         {formatMoney(paddleFlash.amountCents)}
                       </span>
                     </div>
                   )}
 
-                  {/* STUDIO vs 3D VITRINE TOGGLE */}
-                  <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1.5 glass-hud px-2 py-1 rounded-full">
+                  {/* STUDIO vs 3D MONOLITH TOGGLE */}
+                  <div className="absolute bottom-3 left-3 z-20 flex items-center gap-0.5 bg-[#F8F5EE]/92 backdrop-blur-md border border-[#D8D0C3] p-0.5">
                     <button
                       type="button"
                       onClick={() => setViewMode("studio")}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider ${
                         viewMode === "studio"
-                          ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB]"
-                          : "text-[var(--text-secondary)]"
+                          ? "bg-[#9C7B4F] text-[#F8F5EE]"
+                          : "text-[#6B655C] hover:text-[#161513]"
                       }`}
                     >
                       <ImageIcon className="w-3 h-3" /> Studio
@@ -514,20 +513,20 @@ export function EveningSalePage() {
                     <button
                       type="button"
                       onClick={() => setViewMode("vitrine")}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono uppercase tracking-wider ${
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider ${
                         viewMode === "vitrine"
-                          ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB]"
-                          : "text-[var(--text-secondary)]"
+                          ? "bg-[#9C7B4F] text-[#F8F5EE]"
+                          : "text-[#6B655C] hover:text-[#161513]"
                       }`}
                     >
-                      <Box className="w-3 h-3" /> 3D Vitrine
+                      <Box className="w-3 h-3" /> 3D Stage
                     </button>
                     {viewMode === "vitrine" && (
                       <button
                         type="button"
                         onClick={() => setXray((v) => !v)}
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-mono uppercase ${
-                          xray ? "text-[var(--accent-gold-ink)] font-semibold" : "text-[var(--text-muted)]"
+                        className={`px-2.5 py-1 text-[10px] font-mono uppercase border-l border-[#D8D0C3] ${
+                          xray ? "text-[#9C7B4F] font-semibold" : "text-[#6B655C]"
                         }`}
                       >
                         X-Ray
@@ -537,9 +536,9 @@ export function EveningSalePage() {
                 </div>
 
                 {/* LOT METADATA STRIP */}
-                <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-5 space-y-2">
+                <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono uppercase tracking-[0.16em] text-[var(--accent-gold-ink)]">
+                    <span className="text-[10.5px] font-mono uppercase tracking-[0.16em] text-[#7D6038]">
                       {activeLot.lot_number} · {activeLot.salon_wing} · {activeLot.vault_location}
                     </span>
                     <div className="flex items-center gap-2">
@@ -547,18 +546,18 @@ export function EveningSalePage() {
                       <ReserveBadge status={activeLot.reserve_status} />
                     </div>
                   </div>
-                  <h2 className="font-serif text-2xl md:text-3xl text-[var(--text-primary)]">
+                  <h2 className="font-serif uppercase text-2xl md:text-3xl text-[#161513]">
                     {activeLot.title}
                   </h2>
-                  <p className="text-sm text-[var(--text-secondary)]">
+                  <p className="text-sm text-[#6B655C]">
                     {activeLot.maker} · {activeLot.year_label} · {activeLot.condition_grade}
                   </p>
                   <div className="pt-1">
                     <Link
                       to={`/lots/${activeLot.id}`}
-                      className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--accent-gold-ink)] hover:underline"
+                      className="inline-flex items-center gap-1.5 text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#9C7B4F] hover:text-[#161513]"
                     >
-                      Open Full Catalogue Dossier & Valuation Comps <ArrowRight className="w-3.5 h-3.5" />
+                      Enter Full 3D Monolith &amp; Valuation Comps <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </div>
                 </div>
@@ -567,13 +566,13 @@ export function EveningSalePage() {
               {/* RIGHT: PADDLE CONSOLE, ADMIN DECK & STAGE TAPE */}
               <div className="lg:col-span-5 space-y-5">
                 {/* BIDDING CARD */}
-                <div className="rounded-sm border border-[var(--border-gold)] bg-[var(--bg-elevated)] p-6 space-y-4">
+                <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-6 space-y-4">
                   <div className="flex items-baseline justify-between gap-2">
                     <div>
-                      <div className="editorial-label text-[var(--text-muted)]">
+                      <div className="editorial-label text-[#6B655C]">
                         {activeLot.bid_count > 0 ? "Current Saleroom Bid" : "Opening Ask"}
                       </div>
-                      <div className="font-serif text-4xl text-[var(--text-primary)] mt-1">
+                      <div className="font-serif text-4xl tabular-nums text-[#161513] mt-1">
                         {formatMoney(
                           activeLot.current_price_cents > 0
                             ? activeLot.current_price_cents
@@ -581,7 +580,7 @@ export function EveningSalePage() {
                         )}
                       </div>
                       {currency !== "USD" && (
-                        <div className="text-[10.5px] font-mono text-[var(--text-muted)] mt-0.5">
+                        <div className="text-[10.5px] font-mono text-[#6B655C] mt-0.5">
                           Settled in USD ·{" "}
                           {formatUsd(
                             activeLot.current_price_cents > 0
@@ -592,37 +591,37 @@ export function EveningSalePage() {
                       )}
                     </div>
                     <div className="text-right">
-                      <div className="editorial-label text-[var(--text-muted)]">Clock</div>
-                      <div className="font-mono text-lg text-[var(--text-primary)] mt-1">
+                      <div className="editorial-label text-[#6B655C]">Clock</div>
+                      <div className="font-mono text-lg tabular-nums text-[#161513] mt-1">
                         {activeLot.status === "live" ? formatCountdown(remainingMs) : activeLot.status.toUpperCase()}
                       </div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 py-3 border-y border-[var(--border-subtle)] text-center">
+                  <div className="grid grid-cols-3 gap-2 py-3 border-y border-[#D8D0C3] text-center">
                     <div>
-                      <div className="text-[9.5px] font-mono uppercase text-[var(--text-muted)]">Estimate</div>
-                      <div className="text-xs font-mono text-[var(--text-primary)] mt-0.5">
+                      <div className="text-[9.5px] font-mono uppercase text-[#6B655C]">Estimate</div>
+                      <div className="text-xs font-mono text-[#161513] mt-0.5">
                         {formatRange(activeLot.estimate_low_cents, activeLot.estimate_high_cents)}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[9.5px] font-mono uppercase text-[var(--text-muted)]">Leading</div>
-                      <div className="text-xs font-mono text-[var(--accent-gold-ink)] mt-0.5">
+                      <div className="text-[9.5px] font-mono uppercase text-[#6B655C]">Leading</div>
+                      <div className="text-xs font-mono text-[#7D6038] mt-0.5">
                         {activeLot.winner_handle || activeLot.high_bidder_handle || "No Bids"}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[9.5px] font-mono uppercase text-[var(--text-muted)]">Bids</div>
-                      <div className="text-xs font-mono text-[var(--text-primary)] mt-0.5">
+                      <div className="text-[9.5px] font-mono uppercase text-[#6B655C]">Bids</div>
+                      <div className="text-xs font-mono text-[#161513] mt-0.5">
                         {activeLot.bid_count}
                       </div>
                     </div>
                   </div>
 
                   {needsMfaPrompt && (
-                    <div className="p-3 rounded-sm bg-[var(--bg-subtle)] border border-[var(--border-gold)] space-y-1.5">
-                      <div className="text-[10px] font-mono uppercase text-[var(--accent-gold-ink)] flex items-center gap-1">
+                    <div className="p-3 bg-[#F4F0E8] border border-[#9C7B4F] space-y-1.5">
+                      <div className="text-[10px] font-mono uppercase text-[#7D6038] flex items-center gap-1">
                         <ShieldCheck className="w-3.5 h-3.5" /> High-Value TOTP Step-Up Required
                       </div>
                       <input
@@ -632,7 +631,7 @@ export function EveningSalePage() {
                         placeholder="Enter 6-digit authenticator code"
                         value={mfaCode}
                         onChange={(e) => setMfaCode(e.target.value)}
-                        className="w-full px-3 py-1.5 text-sm font-mono bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-sm"
+                        className="w-full px-3 py-1.5 text-sm font-mono editorial-input"
                       />
                     </div>
                   )}
@@ -641,9 +640,9 @@ export function EveningSalePage() {
                     type="button"
                     disabled={bidBusy || activeLot.status !== "live"}
                     onClick={handleRaisePaddle}
-                    className="w-full py-3.5 px-5 rounded-full bg-[var(--accent-bordeaux)] hover:bg-[var(--accent-bordeaux-hover)] disabled:opacity-45 text-[#F6F2EB] border border-[var(--accent-gold)] font-mono text-xs uppercase tracking-[0.18em] flex items-center justify-center gap-2 transition-colors"
+                    className="w-full py-3.5 px-5 bg-[#9C7B4F] hover:bg-[#85663E] disabled:opacity-45 text-[#F8F5EE] font-mono text-xs uppercase tracking-[0.18em] flex items-center justify-center gap-2 transition-colors"
                   >
-                    <Hand className="w-4 h-4 text-[#DFC89B]" />
+                    <Hand className="w-4 h-4" />
                     {activeLot.status === "live"
                       ? bidBusy
                         ? "Registering Paddle…"
@@ -651,7 +650,7 @@ export function EveningSalePage() {
                       : `Lot ${activeLot.status.toUpperCase()}`}
                   </button>
                   {currency !== "USD" && activeLot.status === "live" && (
-                    <div className="text-center text-[10px] font-mono text-[var(--text-muted)]">
+                    <div className="text-center text-[10px] font-mono text-[#6B655C]">
                       Next binding increment settled in USD: {formatUsd(activeLot.min_next_bid_cents)}
                     </div>
                   )}
@@ -659,18 +658,18 @@ export function EveningSalePage() {
 
                 {/* AUCTIONEER CONTROL DECK (ADMIN) */}
                 {user?.role === "admin" ? (
-                  <div className="rounded-sm border border-[var(--border-gold)] bg-[var(--bg-elevated)] p-5 space-y-3">
+                  <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-5 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="editorial-label text-[var(--accent-gold-ink)]">
+                      <span className="editorial-label text-[#7D6038]">
                         Auctioneer Rostrum Deck
                       </span>
                       <button
                         type="button"
                         onClick={toggleSimulator}
                         disabled={activeLot.status !== "live"}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-[var(--border-gold)] text-[10px] font-mono uppercase tracking-wider hover:bg-[var(--bg-subtle)] disabled:opacity-45"
+                        className="inline-flex items-center gap-1.5 px-3 py-1 border border-[#D8D0C3] hover:border-[#9C7B4F] text-[10px] font-mono uppercase tracking-wider text-[#161513] disabled:opacity-45"
                       >
-                        {simRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                        {simRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3 text-[#9C7B4F]" />}
                         {simRunning ? "Stop Rivals" : "Simulate Paddles"}
                       </button>
                     </div>
@@ -697,12 +696,12 @@ export function EveningSalePage() {
                               stageKey,
                             )
                           }
-                          className={`px-3 py-2 rounded-sm text-[10.5px] font-mono uppercase tracking-[0.12em] border transition-colors ${
+                          className={`px-3 py-2 text-[10.5px] font-mono uppercase tracking-[0.12em] border transition-colors ${
                             callStage === stageKey
-                              ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
-                              : stageKey === "hammer_down"
-                              ? "border-[var(--accent-gold)] text-[var(--accent-gold-ink)] hover:bg-[var(--accent-gold)]/12"
-                              : "border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                              ? stageKey === "fair_warning"
+                                ? "bg-[#A82424] text-[#F8F5EE] border-[#A82424]"
+                                : "bg-[#9C7B4F] text-[#F8F5EE] border-[#9C7B4F]"
+                              : "border-[#D8D0C3] bg-[#F4F0E8] text-[#161513] hover:border-[#9C7B4F]"
                           } disabled:opacity-40`}
                         >
                           {label}
@@ -714,43 +713,43 @@ export function EveningSalePage() {
                       type="button"
                       disabled={adminBusy}
                       onClick={() => handleAdminAction("/api/v1/evening-sale/next-lot", undefined, "on_the_block")}
-                      className="w-full py-2.5 rounded-sm bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] border border-[var(--border-gold)] text-[11px] font-mono uppercase tracking-[0.14em] text-[var(--text-primary)] flex items-center justify-center gap-1.5"
+                      className="w-full py-2.5 bg-[#F4F0E8] hover:bg-[#EAE3D6] border border-[#D8D0C3] hover:border-[#9C7B4F] text-[10.5px] font-mono uppercase tracking-[0.14em] text-[#161513] flex items-center justify-center gap-1.5"
                     >
-                      Advance to Next Lot <ChevronRight className="w-4 h-4" />
+                      Advance to Next Lot <ChevronRight className="w-4 h-4 text-[#9C7B4F]" />
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-4 py-3 text-xs text-[var(--text-muted)]">
-                    Rostrum controls (Going Once / Going Twice / Fair Warning / Hammer) unlock for{" "}
-                    <span className="text-[var(--text-primary)] font-medium">House Admin</span> via the top-bar Demo Switcher.
+                  <div className="border border-[#D8D0C3] bg-[#F8F5EE] px-4 py-3 text-xs text-[#6B655C]">
+                    Rostrum controls unlock for{" "}
+                    <span className="text-[#161513] font-medium">House Admin</span> via the top-bar Account switcher.
                   </div>
                 )}
 
                 {/* LIVE STAGE TAPE */}
-                <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-4 space-y-2.5">
-                  <div className="editorial-label text-[var(--text-muted)]">Saleroom Floor Log</div>
+                <div className="border border-[#D8D0C3] bg-[#F8F5EE] p-4 space-y-2.5">
+                  <div className="editorial-label text-[#6B655C]">Saleroom Floor Log</div>
                   <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                     {feed.length === 0 ? (
-                      <div className="text-xs text-[var(--text-muted)] py-3">Awaiting rostrum dispatches…</div>
+                      <div className="text-xs text-[#6B655C] py-3">Awaiting rostrum dispatches…</div>
                     ) : (
                       feed.map((item) => (
                         <div
                           key={item.id}
-                          className="flex items-start justify-between gap-2 text-xs py-1.5 border-b border-[var(--border-subtle)]/60 last:border-b-0"
+                          className="flex items-start justify-between gap-2 text-xs py-1.5 border-b border-[#D8D0C3] last:border-b-0"
                         >
                           <div>
                             <span
                               className={`font-mono text-[10px] uppercase tracking-wider mr-2 ${
                                 item.tone === "gold"
-                                  ? "text-[var(--accent-gold-ink)]"
-                                  : item.tone === "bordeaux"
-                                  ? "text-[var(--accent-bordeaux)] font-semibold"
-                                  : "text-[var(--text-muted)]"
+                                  ? "text-[#7D6038]"
+                                  : item.tone === "crimson"
+                                    ? "text-[#A82424] font-semibold"
+                                    : "text-[#6B655C]"
                               }`}
                             >
                               {item.label}
                             </span>
-                            <span className="text-[var(--text-secondary)]">{item.detail}</span>
+                            <span className="text-[#3F3B35]">{item.detail}</span>
                           </div>
                         </div>
                       ))
@@ -761,34 +760,34 @@ export function EveningSalePage() {
             </div>
 
             {/* UPCOMING LOT QUEUE STRIP */}
-            <div className="pt-4 border-t border-[var(--border-subtle)] space-y-3">
-              <div className="editorial-label text-[var(--text-muted)]">
+            <div className="pt-5 border-t border-[#D8D0C3] space-y-3">
+              <div className="editorial-label text-[#6B655C]">
                 Evening Sale Running Order
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-l border-t border-[#D8D0C3]">
                 {(state?.queue_preview || []).map((item, idx) => (
                   <Link
                     key={item.id}
                     to={`/lots/${item.id}`}
-                    className={`rounded-sm border p-3 flex items-center gap-3 transition-colors ${
+                    className={`border-r border-b border-[#D8D0C3] p-3 flex items-center gap-3 transition-colors ${
                       item.is_current
-                        ? "border-[var(--accent-gold)] bg-[var(--accent-bordeaux)]/8"
-                        : "border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-gold)]"
+                        ? "bg-[#9C7B4F]/12"
+                        : "bg-[#F8F5EE] hover:bg-[#EAE3D6]/55"
                     }`}
                   >
                     <img
                       src={item.primary_image_url || "/static/images/lot-01-patek.jpg"}
                       alt={item.title}
-                      className="w-14 h-14 object-cover rounded-sm shrink-0"
+                      className="w-14 h-14 object-cover border border-[#D8D0C3] shrink-0"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="text-[10px] font-mono uppercase text-[var(--accent-gold-ink)]">
+                      <div className="text-[10px] font-mono uppercase text-[#7D6038]">
                         #{idx + 1} · {item.lot_number} {item.is_current ? "· ON BLOCK" : ""}
                       </div>
-                      <div className="font-serif text-sm text-[var(--text-primary)] truncate">
+                      <div className="font-serif uppercase text-sm text-[#161513] truncate">
                         {item.title}
                       </div>
-                      <div className="text-[11px] font-mono text-[var(--text-muted)]">
+                      <div className="text-[11px] font-mono text-[#6B655C]">
                         Est. {formatRange(item.estimate_low_cents, item.estimate_high_cents)}
                       </div>
                     </div>

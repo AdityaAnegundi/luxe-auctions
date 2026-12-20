@@ -78,16 +78,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           <div
             key={t.id}
             onClick={() => dismissToast(t.id)}
-            className="pointer-events-auto glass-hud-strong rounded-xl px-4 py-3 cursor-pointer transition-all border-l-2"
+            className="pointer-events-auto bg-[#F8F5EE]/95 backdrop-blur-md border border-[#D8D0C3] px-4 py-3 cursor-pointer transition-all border-l-2"
             style={{
               borderLeftColor:
                 t.tone === "gold"
-                  ? "#C6A76E"
+                  ? "#9C7B4F"
                   : t.tone === "danger"
-                    ? "#B83A4E"
+                    ? "#A82424"
                     : t.tone === "bordeaux"
-                      ? "#6B1629"
-                      : "rgba(255,255,255,0.25)",
+                      ? "#9C7B4F"
+                      : "#6B655C",
             }}
           >
             <div className="text-xs font-semibold tracking-wide text-[var(--text-primary)]">{t.title}</div>

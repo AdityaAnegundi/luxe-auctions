@@ -23,10 +23,11 @@ function buildCarSilhouette(hasDucktail: boolean): THREE.ExtrudeGeometry {
 
   const geo = new THREE.ExtrudeGeometry(s, {
     depth: 1.24,
+    curveSegments: 32,
     bevelEnabled: true,
     bevelThickness: 0.16,
     bevelSize: 0.08,
-    bevelSegments: 5,
+    bevelSegments: 8,
   });
   geo.translate(0, 0, -0.62);
   return geo;
@@ -156,6 +157,7 @@ export function CollectorCarModel({ variant, palette, xray, explode }: VitrineMo
             roughness={0.18}
             clearcoat={1}
             clearcoatRoughness={0.08}
+            flatShading={false}
             transparent={xray}
             opacity={shellOpacity}
             wireframe={xray}

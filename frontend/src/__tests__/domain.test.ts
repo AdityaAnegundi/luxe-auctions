@@ -18,6 +18,7 @@ import {
   appendSpatialPin,
   clampCoordinate,
   createSpatialPin,
+  getLotInspectionCta,
   normalizeRaycastPoint,
 } from "../lib/vitrineHelpers";
 
@@ -233,5 +234,20 @@ describe("Split-Origin REST & WebSocket URL Builders", () => {
         host: "luxe-auctions.vercel.app",
       }),
     ).toBe("wss://luxe-auctions.vercel.app/ws/catalog");
+  });
+});
+
+describe("Honest Catalogue Lot Inspection CTAs", () => {
+  it("shows Enter 3D Vitrine only when model_url is present, and honest fallbacks otherwise", () => {
+    expect(getLotInspectionCta({ model_url: "/static/models/lot.glb", status: "live" })).toBe(
+      "Enter 3D Vitrine",
+    );
+    expect(getLotInspectionCta({ model_url: "/static/models/lot.glb", status: "passed" })).toBe(
+      "Enter 3D Vitrine",
+    );
+    expect(getLotInspectionCta({ model_url: null, status: "live" })).toBe("Inspect Lot");
+    expect(getLotInspectionCta({ model_url: null, status: "upcoming" })).toBe("Inspect Lot");
+    expect(getLotInspectionCta({ model_url: null, status: "closed" })).toBe("Inspect Lot");
+    expect(getLotInspectionCta({ model_url: null, status: "passed" })).toBe("Submit Private Offer");
   });
 });
