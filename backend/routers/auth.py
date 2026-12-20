@@ -15,6 +15,8 @@ from backend.schemas import (
     DemoAccountOut,
     LoginRequest,
     MeResponse,
+    MfaCodeRequest,
+    MfaSetupResponse,
     RefreshRequest,
     RegisterRequest,
     TokenResponse,
@@ -32,6 +34,7 @@ from backend.security import (
     set_refresh_cookie,
     verify_password,
 )
+from backend.totp import build_otpauth_uri, generate_totp_secret, verify_totp_code
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -244,3 +247,74 @@ async def list_demo_accounts() -> List[DemoAccountOut]:
     if not settings.enable_demo_login:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Demo login is disabled.")
     return [DemoAccountOut(**item) for item in DEMO_DIRECTORY]
+
+
+@router.post("/mfa/setup", response_model=MfaSetupResponse)
+async def setup_mfa(
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> MfaSetupResponse:
+    user = await session.scalar(select(User).where(User.id == current_user.id))
+    assert user is not None
+    secret = generate_totp_secret()
+    user.totp_secret = secret
+    user.totp_enabled = False
+    await session.commit()
+    return MfaSetupResponse(
+        secret=secret,
+        otpauth_uri=build_otpauth_uri(user.email, secret),
+        totp_enabled=False,
+    )
+
+
+@router.post("/mfa/verify")
+async def verify_and_enable_mfa(
+    payload: MfaCodeRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    user = await session.scalar(select(User).where(User.id == current_user.id))
+    assert user is not None
+    if not user.totp_secret:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Run MFA setup first.")
+    if not verify_totp_code(user.totp_secret, payload.code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid 6-digit authenticator code.")
+    user.totp_enabled = True
+    await record_audit_log(
+        session=session,
+        action="auth.mfa_enabled",
+        entity_type="user",
+        entity_id=user.id,
+        actor_id=user.id,
+        ip_address=get_client_ip(request),
+        metadata={},
+    )
+    await session.commit()
+    return {"totp_enabled": True, "message": "RFC-6238 TOTP MFA enabled."}
+
+
+@router.post("/mfa/disable")
+async def disable_mfa(
+    payload: MfaCodeRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    user = await session.scalar(select(User).where(User.id == current_user.id))
+    assert user is not None
+    if user.totp_enabled and not verify_totp_code(user.totp_secret, payload.code):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid authenticator code.")
+    user.totp_enabled = False
+    user.totp_secret = None
+    await record_audit_log(
+        session=session,
+        action="auth.mfa_disabled",
+        entity_type="user",
+        entity_id=user.id,
+        actor_id=user.id,
+        ip_address=get_client_ip(request),
+        metadata={},
+    )
+    await session.commit()
+    return {"totp_enabled": False, "message": "MFA disabled."}

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { MapPin, Plus, UploadCloud } from "lucide-react";
+import { Box, MapPin, Plus, UploadCloud } from "lucide-react";
 import { apiRequest, ApiError } from "../lib/api";
 import { formatUsd, parseDollarsToCents } from "../lib/format";
 import { defaultWingForCategory, SALON_WINGS } from "../lib/locations";
@@ -10,6 +10,8 @@ import { useToast } from "../context/ToastContext";
 import { StatusPill } from "../components/catalog/StatusPill";
 import { Modal } from "../components/ui/Modal";
 import { MiniMapPicker, type LotLocationValue } from "../components/map/MiniMapPicker";
+import { ModelUploadPanel } from "../components/vitrine/ModelUploadModal";
+import { PrivateTreatyDesk } from "../components/treaty/PrivateTreatyDesk";
 import { audioEngine } from "../lib/audioEngine";
 
 function makeDefaultLocation(category: LotCategory): LotLocationValue {
@@ -52,10 +54,11 @@ export function ConsignorPage() {
   const [provTitle, setProvTitle] = useState("Private European Collection");
   const [locationValue, setLocationValue] = useState<LotLocationValue>(() => makeDefaultLocation("watches"));
 
-  // Location editor modal for existing consignments
+  // Location & 3D .GLB modals for existing consignments
   const [editTarget, setEditTarget] = useState<LotAdmin | null>(null);
   const [editLoc, setEditLoc] = useState<LotLocationValue | null>(null);
   const [savingLoc, setSavingLoc] = useState(false);
+  const [modelTarget, setModelTarget] = useState<LotAdmin | null>(null);
 
   const loadLots = useCallback(async () => {
     if (!user || (user.role !== "consignor" && user.role !== "admin")) return;
@@ -374,6 +377,17 @@ export function ConsignorPage() {
                         <MapPin className="w-3 h-3" /> Location
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.click();
+                        setModelTarget(lot);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)] uppercase tracking-wider text-[10px]"
+                    >
+                      <Box className="w-3 h-3 text-[var(--accent-gold)]" />{" "}
+                      {lot.model_url ? "3D .GLB ✓" : "3D Model"}
+                    </button>
                     <Link to={`/lots/${lot.id}`} className="text-[var(--accent-gold-ink)] hover:underline uppercase tracking-wider text-[10.5px]">
                       Inspect
                     </Link>
@@ -383,6 +397,17 @@ export function ConsignorPage() {
             })}
           </tbody>
         </table>
+      </div>
+
+      {/* Private Treaty Offers on Passed Lots */}
+      <div className="space-y-4 pt-4 border-t border-[var(--border-subtle)]">
+        <div>
+          <div className="editorial-label text-[var(--accent-gold-ink)]">Post-Sale Negotiation</div>
+          <h2 className="font-serif text-3xl text-[var(--text-primary)] mt-1">
+            Private Treaty Desk
+          </h2>
+        </div>
+        <PrivateTreatyDesk onSettled={loadLots} />
       </div>
 
       {/* Edit Lot Location Modal */}
@@ -420,6 +445,25 @@ export function ConsignorPage() {
               </button>
             </div>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(modelTarget)}
+        onClose={() => setModelTarget(null)}
+        title={`3D Vitrine Asset · ${modelTarget?.lot_number || ""}`}
+        subtitle={modelTarget?.title}
+      >
+        {modelTarget && (
+          <ModelUploadPanel
+            lotId={modelTarget.id}
+            lotNumber={modelTarget.lot_number}
+            modelUrl={modelTarget.model_url}
+            onUpdated={() => {
+              setModelTarget(null);
+              loadLots();
+            }}
+          />
         )}
       </Modal>
     </div>

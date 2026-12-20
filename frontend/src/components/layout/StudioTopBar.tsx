@@ -18,6 +18,7 @@ import { apiRequest } from "../../lib/api";
 import type { DemoAccount } from "../../lib/types";
 import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
+import { CURRENCY_LIST, useCurrency, type DisplayCurrency } from "../../context/CurrencyContext";
 import { useAudio } from "../../context/AudioContext";
 import { useToast } from "../../context/ToastContext";
 import { audioEngine } from "../../lib/audioEngine";
@@ -25,6 +26,7 @@ import { audioEngine } from "../../lib/audioEngine";
 export function StudioTopBar() {
   const { user, unreadNotifications, login, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { currency, setCurrency } = useCurrency();
   const { muted, volume, toggleMute, setVolume } = useAudio();
   const { pushToast } = useToast();
   const location = useLocation();
@@ -34,11 +36,22 @@ export function StudioTopBar() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [demoAccounts, setDemoAccounts] = useState<DemoAccount[]>([]);
+  const [eveningLive, setEveningLive] = useState(false);
 
   useEffect(() => {
     apiRequest<DemoAccount[]>("/api/v1/auth/demo-accounts")
       .then(setDemoAccounts)
       .catch(() => setDemoAccounts([]));
+
+    const refreshEveningStatus = () => {
+      apiRequest<{ session: { status: string } | null }>("/api/v1/evening-sale/state")
+        .then((res) => setEveningLive(res.session?.status === "live"))
+        .catch(() => setEveningLive(false));
+    };
+    refreshEveningStatus();
+    const handler = () => refreshEveningStatus();
+    window.addEventListener("luxe:evening-sale-updated", handler);
+    return () => window.removeEventListener("luxe:evening-sale-updated", handler);
   }, []);
 
   useEffect(() => {
@@ -95,6 +108,20 @@ export function StudioTopBar() {
           <nav className="hidden lg:flex items-center gap-1 pr-2 border-r border-[var(--border-subtle)]">
             <Link to="/" onClick={() => audioEngine.click()} className={navLinkCls(isMap)}>
               Lot Map
+            </Link>
+            <Link
+              to="/evening-sale"
+              onClick={() => audioEngine.click()}
+              className={`${navLinkCls(location.pathname === "/evening-sale")} inline-flex items-center gap-1.5`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  eveningLive
+                    ? "bg-[var(--accent-bordeaux)] animate-live-dot"
+                    : "bg-[var(--accent-gold)]/65"
+                }`}
+              />
+              Evening Sale
             </Link>
             <Link to="/catalog" onClick={() => audioEngine.click()} className={navLinkCls(location.pathname === "/catalog")}>
               Catalog
@@ -226,6 +253,21 @@ export function StudioTopBar() {
             </Link>
           )}
 
+          {/* Multi-Currency Selector */}
+          <select
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value as DisplayCurrency)}
+            aria-label="Display currency"
+            title="Display currency (all settlements in USD)"
+            className="hidden sm:block bg-transparent border border-[var(--border-subtle)] hover:border-[var(--border-gold)] rounded-full px-2 py-1 text-[10px] font-mono text-[var(--text-secondary)] outline-none cursor-pointer"
+          >
+            {CURRENCY_LIST.map((c) => (
+              <option key={c} value={c} className="bg-[var(--bg-elevated)] text-[var(--text-primary)]">
+                {c}
+              </option>
+            ))}
+          </select>
+
           {/* Theme Toggle */}
           <button
             type="button"
@@ -295,6 +337,7 @@ export function StudioTopBar() {
         <nav className="pointer-events-auto lg:hidden mt-2 glass-hud-strong rounded-sm p-2 border border-[var(--border-gold)] flex flex-col gap-0.5">
           {[
             { to: "/", label: "Lot Map" },
+            { to: "/evening-sale", label: eveningLive ? "Evening Sale · LIVE" : "Evening Sale" },
             { to: "/catalog", label: "Catalog" },
             { to: "/dashboard", label: "Dashboard" },
             { to: "/consignor", label: "Consignor" },

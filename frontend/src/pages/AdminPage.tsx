@@ -2,21 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Activity,
+  Box,
   Check,
+  CheckCircle2,
   Database,
   Flag,
   Gavel,
   MapPin,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Truck,
+  Webhook,
   X,
 } from "lucide-react";
-import { apiRequest, ApiError } from "../lib/api";
+import { apiRequest, ApiError, buildApiUrl } from "../lib/api";
 import { FULFILLMENT_STAGES, formatUsd } from "../lib/format";
 import type {
   AdminOverview,
   AuditLogListResponse,
+  AuditVerifyResult,
   CreditRequestItem,
   EscrowInvoice,
   LotAdmin,
@@ -28,10 +33,14 @@ import { useToast } from "../context/ToastContext";
 import { StatusPill } from "../components/catalog/StatusPill";
 import { Modal } from "../components/ui/Modal";
 import { DatabaseExplorer } from "../components/admin/DatabaseExplorer";
+import { WebhooksPanel } from "../components/admin/WebhooksPanel";
+import { PrivateTreatyDesk } from "../components/treaty/PrivateTreatyDesk";
+import { ModelUploadPanel } from "../components/vitrine/ModelUploadModal";
+import { MfaSecurityCard } from "../components/security/MfaSecurityCard";
 import { MiniMapPicker, type LotLocationValue } from "../components/map/MiniMapPicker";
 import { audioEngine } from "../lib/audioEngine";
 
-type AdminTab = "lots" | "risk" | "fulfillment" | "telemetry" | "audit" | "db";
+type AdminTab = "lots" | "risk" | "fulfillment" | "webhooks" | "telemetry" | "audit" | "db";
 
 export function AdminPage() {
   const { user } = useAuth();
@@ -39,7 +48,7 @@ export function AdminPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const paramTab = searchParams.get("tab") as AdminTab | null;
   const initialTab: AdminTab =
-    paramTab && ["lots", "risk", "fulfillment", "telemetry", "audit", "db"].includes(paramTab)
+    paramTab && ["lots", "risk", "fulfillment", "webhooks", "telemetry", "audit", "db"].includes(paramTab)
       ? paramTab
       : "lots";
 
@@ -59,10 +68,13 @@ export function AdminPage() {
   const [locTarget, setLocTarget] = useState<LotAdmin | null>(null);
   const [locValue, setLocValue] = useState<LotLocationValue | null>(null);
   const [savingLoc, setSavingLoc] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<AuditVerifyResult | null>(null);
+  const [verifyingAudit, setVerifyingAudit] = useState(false);
+  const [modelTarget, setModelTarget] = useState<LotAdmin | null>(null);
 
   useEffect(() => {
     const t = searchParams.get("tab") as AdminTab | null;
-    if (t && ["lots", "risk", "fulfillment", "telemetry", "audit", "db"].includes(t)) {
+    if (t && ["lots", "risk", "fulfillment", "webhooks", "telemetry", "audit", "db"].includes(t)) {
       setTab(t);
     }
   }, [searchParams]);
@@ -227,6 +239,27 @@ export function AdminPage() {
     }
   };
 
+  const handleVerifyAuditChain = async () => {
+    audioEngine.unlock();
+    audioEngine.click();
+    setVerifyingAudit(true);
+    try {
+      const res = await apiRequest<AuditVerifyResult>("/api/admin/audit/verify");
+      setVerifyResult(res);
+      pushToast({
+        tone: res.valid ? "gold" : "danger",
+        title: res.valid ? "SHA-256 Hash-Chain Verified" : "Audit Tampering Detected",
+        message: res.valid
+          ? `${res.total_checked} entries verified cleanly.`
+          : `Integrity break starting at entry ${res.first_broken_id}`,
+      });
+    } catch {
+      pushToast({ tone: "danger", title: "Verification failed" });
+    } finally {
+      setVerifyingAudit(false);
+    }
+  };
+
   if (!user || user.role !== "admin") {
     return (
       <div className="max-w-lg mx-auto py-24 px-5 text-center space-y-4">
@@ -257,6 +290,7 @@ export function AdminPage() {
             { id: "lots", label: `Lots (${overview?.pending_approvals ?? 0})`, icon: Gavel },
             { id: "risk", label: `Compliance & Risk (${openRiskCount})`, icon: ShieldAlert },
             { id: "fulfillment", label: `Fulfillment & Credit (${creditRequests.length})`, icon: Truck },
+            { id: "webhooks", label: "Webhooks", icon: Webhook },
             { id: "telemetry", label: "Telemetry", icon: Activity },
             { id: "audit", label: `Audit (${audit?.total ?? 0})`, icon: Shield },
             { id: "db", label: "Database Explorer", icon: Database },
@@ -350,6 +384,17 @@ export function AdminPage() {
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[var(--border-gold)] text-[var(--accent-gold-ink)] hover:bg-[var(--bg-subtle)] text-[10px] uppercase"
                     >
                       <MapPin className="w-3 h-3" /> Location
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        audioEngine.click();
+                        setModelTarget(lot);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)] text-[10px] uppercase"
+                    >
+                      <Box className="w-3 h-3 text-[var(--accent-gold)]" />{" "}
+                      {lot.model_url ? ".GLB ✓" : "3D"}
                     </button>
                     {lot.status === "pending_review" && (
                       <>
@@ -555,6 +600,20 @@ export function AdminPage() {
               </tbody>
             </table>
           </div>
+
+          <div className="space-y-3 pt-2">
+            <div className="editorial-label text-[var(--accent-gold-ink)]">
+              Private Treaty Desk (Passed Lots)
+            </div>
+            <PrivateTreatyDesk onSettled={loadData} />
+          </div>
+        </div>
+      )}
+
+      {tab === "webhooks" && (
+        <div className="space-y-6">
+          <WebhooksPanel />
+          <MfaSecurityCard />
         </div>
       )}
 
@@ -578,8 +637,17 @@ export function AdminPage() {
             ))}
           </div>
 
-          <div className="flex items-center justify-between text-xs font-mono text-[var(--text-muted)]">
-            <span>Auto-refreshing every 3s · Prometheus endpoint: <a href="/metrics" target="_blank" rel="noopener noreferrer" className="text-[var(--accent-gold-ink)] underline">GET /metrics</a></span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[var(--text-muted)]">
+            <span>
+              WS Mode:{" "}
+              <strong className="text-[var(--accent-gold-ink)] uppercase">
+                {(telemetryData.websockets as { transport_mode?: string }).transport_mode || "memory"}
+              </strong>{" "}
+              · Auto-refreshing every 3s · Prometheus:{" "}
+              <a href={buildApiUrl("/metrics")} target="_blank" rel="noopener noreferrer" className="text-[var(--accent-gold-ink)] underline">
+                GET /metrics
+              </a>
+            </span>
             <span>p50: {telemetryData.latency_ms.p50} ms · p99: {telemetryData.latency_ms.p99} ms</span>
           </div>
 
@@ -612,33 +680,75 @@ export function AdminPage() {
 
       {tab === "audit" && (
         <div className="space-y-4">
-          <input
-            type="text"
-            placeholder="Filter by action (e.g., bid.placed, lot.location_updated, risk_alert.flagged)…"
-            value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
-            className="w-full max-w-md px-4 py-2 rounded-full editorial-input text-xs font-mono"
-          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <input
+              type="text"
+              placeholder="Filter by action (e.g., bid.placed, lot.location_updated, risk_alert.flagged)…"
+              value={actionFilter}
+              onChange={(e) => setActionFilter(e.target.value)}
+              className="w-full max-w-md px-4 py-2 rounded-full editorial-input text-xs font-mono"
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              {verifyResult && (
+                <div
+                  className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-mono border ${
+                    verifyResult.valid
+                      ? "bg-[var(--accent-gold)]/15 text-[var(--accent-gold-ink)] border-[var(--accent-gold)]"
+                      : "bg-[var(--danger-bg)] text-[var(--danger-text)] border-[var(--danger-border)]"
+                  }`}
+                >
+                  {verifyResult.valid ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {verifyResult.valid
+                      ? `Verified · ${verifyResult.total_checked} chained entries`
+                      : `Tamper Detected (${verifyResult.first_broken_id?.slice(0, 8)}…)`}
+                  </span>
+                  <span className="opacity-70 hidden sm:inline">
+                    · Tip: {verifyResult.latest_hash.slice(0, 10)}…
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={verifyingAudit}
+                onClick={handleVerifyAuditChain}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--accent-bordeaux)] hover:bg-[var(--accent-bordeaux-hover)] text-[#F6F2EB] border border-[var(--accent-gold)] text-[10.5px] font-mono uppercase tracking-[0.14em] disabled:opacity-50"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#DFC89B]" />
+                {verifyingAudit ? "Verifying Chain…" : "Verify Hash Chain"}
+              </button>
+            </div>
+          </div>
           <div className="border border-[var(--border-subtle)] rounded-sm overflow-x-auto bg-[var(--bg-elevated)]">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--border-subtle)] editorial-label text-[var(--text-muted)]">
                 <tr>
+                  <th className="py-3 px-4">Seq</th>
                   <th className="py-3 px-4">Timestamp</th>
                   <th className="py-3 px-4">Action</th>
                   <th className="py-3 px-4">Actor</th>
                   <th className="py-3 px-4">Entity</th>
+                  <th className="py-3 px-4">SHA-256 Hash Preview</th>
                   <th className="py-3 px-4">Metadata</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] font-mono text-[11px]">
                 {audit?.items.map((log) => (
                   <tr key={log.id} className="hover:bg-[var(--bg-subtle)]">
+                    <td className="py-2.5 px-4 text-[var(--accent-gold-ink)]">#{log.chain_seq ?? "—"}</td>
                     <td className="py-2.5 px-4 text-[var(--text-muted)] whitespace-nowrap">
                       {new Date(log.created_at).toLocaleString()}
                     </td>
                     <td className="py-2.5 px-4 text-[var(--accent-gold-ink)]">{log.action}</td>
                     <td className="py-2.5 px-4">{log.actor_handle || "SYSTEM"}</td>
                     <td className="py-2.5 px-4 text-[var(--text-muted)]">{log.entity_type}:{log.entity_id.slice(0, 8)}</td>
+                    <td className="py-2.5 px-4 text-[var(--text-muted)]" title={log.entry_hash || ""}>
+                      {log.entry_hash ? `${log.entry_hash.slice(0, 12)}…` : "—"}
+                    </td>
                     <td className="py-2.5 px-4 text-[var(--text-secondary)] max-w-xs truncate">
                       {JSON.stringify(log.metadata)}
                     </td>
@@ -740,6 +850,25 @@ export function AdminPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(modelTarget)}
+        onClose={() => setModelTarget(null)}
+        title={`3D Vitrine Asset · ${modelTarget?.lot_number || ""}`}
+        subtitle={modelTarget?.title}
+      >
+        {modelTarget && (
+          <ModelUploadPanel
+            lotId={modelTarget.id}
+            lotNumber={modelTarget.lot_number}
+            modelUrl={modelTarget.model_url}
+            onUpdated={() => {
+              setModelTarget(null);
+              loadData();
+            }}
+          />
+        )}
       </Modal>
     </div>
   );

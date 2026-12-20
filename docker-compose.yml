@@ -40,6 +40,9 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-luxe-auctions-secret-key}
       CORS_ORIGINS: http://localhost:5173,http://localhost:8080,http://127.0.0.1:8080
       COOKIE_SECURE: "false"
+      COOKIE_SAMESITE: "lax"
+      MAX_UPLOAD_BYTES: "5242880"
+      MAX_GLB_UPLOAD_BYTES: "20971520"
     depends_on:
       db:
         condition: service_healthy

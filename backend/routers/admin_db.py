@@ -20,7 +20,7 @@ from backend.seed import seed_database
 
 router = APIRouter(prefix="/api/admin/db", tags=["admin-db"])
 
-REDACTED_COLUMNS = {"password_hash", "token_hash"}
+REDACTED_COLUMNS = {"password_hash", "token_hash", "totp_secret", "secret"}
 TABLE_ALIASES = {
     "watchlists": "watchlist_items",
     "invoices": "escrow_invoices",

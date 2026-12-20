@@ -5,9 +5,11 @@
 ![React 18 + Three.js](https://img.shields.io/badge/frontend-React%2018%20%C2%B7%20Three.js-B8965A)
 ![FastAPI + SQLAlchemy 2](https://img.shields.io/badge/backend-FastAPI%20%C2%B7%20SQLAlchemy%202-18181B)
 
-Production-grade, full-stack online luxury auction house for **fine watches**, **collector cars**, **rare art**, and **heritage jewelry** — featuring a Colewest-inspired **Interactive Lot Location Map**, persistent **3D WebGL Glass Vitrine**, double-entry **Escrow & Buying-Power Ledger**, **SHA-256 PDF Certificates**, live **Saleroom Bot Simulator**, **Shill-Risk Engine**, **Prometheus Observability**, and **100-way Concurrency Benchmarks**.
+Production-grade, full-stack online luxury auction house for **fine watches**, **collector cars**, **rare art**, and **heritage jewelry** — featuring a Colewest-inspired **Interactive Lot Location Map**, persistent **3D WebGL Glass Vitrine** (with `.GLB` authoring & Three.js raycast spatial pins), **Live Evening Sale Stage**, **Explainable Valuation & Comps**, **Private Treaty Desk**, double-entry **Escrow & Buying-Power Ledger**, **Tamper-Evident SHA-256 Audit Hash-Chain**, **SHA-256 PDF Certificates**, **Shill-Risk Engine**, **Prometheus Observability**, and **100-way Concurrency Benchmarks**.
 
 - **[Benchmark Report (`BENCHMARKS.md`)](BENCHMARKS.md)** — 100 simultaneous identical bids, 100 staggered/proxy bids, WS fan-out latencies & ledger invariants.
+- **[Deployment Checklist (`docs/DEPLOYMENT_CHECKLIST.md`)](docs/DEPLOYMENT_CHECKLIST.md)** — Split-origin Render + Vercel & Docker Compose hardening guide.
+- **[Postman Collection (`docs/LuxeAuctions.postman_collection.json`)](docs/LuxeAuctions.postman_collection.json)** — Ready-to-import v2.0 API suite.
 - **[Architecture Decision Records (`docs/adr/`)](docs/adr/)** — Locking strategy, atomic escrow holds, and spatial/3D architecture.
 
 ---
@@ -18,29 +20,31 @@ Production-grade, full-stack online luxury auction house for **fine watches**, *
 flowchart LR
     subgraph Client["React 18 + TypeScript + Vite"]
         MAP["Lot Location Map (/)<br/>Floorplan & Global Vaults SVG"]
-        LOT["Editorial Lot Detail (/lots/:id)<br/>3D Glass Vitrine + Bid Chart"]
+        EVE["Evening Sale Stage (/evening-sale)<br/>Live Auctioneer & Paddle Calls"]
+        LOT["Editorial Lot Detail (/lots/:id)<br/>3D .GLB Vitrine · 3x Loupe · Compare"]
         VER["Public Verifier (/verify/:hash)<br/>SHA-256 + PDF"]
         CMD["Command Palette (Ctrl+K)"]
     end
 
     subgraph API["FastAPI Backend + Observability"]
         MW["X-Request-ID + JSON Log<br/>Prometheus /metrics"]
-        ENG["Atomic Auction Engine<br/>Proxy · Soft-Close · Holds"]
+        ENG["Atomic Auction Engine<br/>Proxy · Soft-Close · Holds · Treaty"]
+        VAL["Valuation Engine<br/>Historical Comps & Attribution"]
         LED["Double-Entry Ledger<br/>25/20/15% Buyer's Premium"]
-        RSK["Risk Engine<br/>Shill & Anomaly Alerts"]
-        CERT["SHA-256 Registry<br/>fpdf2 PDF Export"]
-        SIM["Saleroom Bot Simulator<br/>Geneva · Tokyo · London"]
-        WS["WebSocket Room Manager<br/>/ws/lots · /ws/catalog · /ws/user"]
+        AUD["SHA-256 Hash-Chained Audit<br/>& Shill-Risk Engine"]
+        CERT["SHA-256 Registry & fpdf2 PDF"]
+        MED["3D .GLB Validator & Static Media"]
+        WS["WebSocket Room Manager<br/>/ws/lots · /ws/catalog · /ws/evening-sale"]
     end
 
     DB[("SQLite WAL / PostgreSQL 16")]
 
-    MAP & LOT & VER & CMD --> MW --> ENG & LED & CERT & SIM
-    ENG --> RSK
+    MAP & EVE & LOT & VER & CMD --> MW --> ENG & VAL & LED & CERT & MED
+    ENG --> AUD
     ENG --> LED
     ENG --> CERT
-    ENG & LED & RSK & CERT --> DB
-    ENG -. post-commit .-> WS -. real-time .-> MAP & LOT
+    ENG & VAL & LED & AUD & CERT & MED --> DB
+    ENG -. post-commit .-> WS -. real-time .-> MAP & EVE & LOT
 ```
 
 ```mermaid
@@ -49,7 +53,7 @@ sequenceDiagram
     participant A as FastAPI (/bids)
     participant DB as SQLite WAL / Postgres
     participant L as Double-Entry Ledger
-    participant R as Risk Scorer
+    participant R as Risk & Hash Audit
     participant W as WebSocket Manager
 
     C->>A: POST /api/v1/lots/{id}/bids (Idempotency-Key)
@@ -58,7 +62,7 @@ sequenceDiagram
     A->>DB: Resolve proxy duels, soft-close (+2m inside 30s)
     A->>DB: CAS UPDATE lots SET version = version + 1
     A->>L: Release prior leader hold + debit new 10% hold
-    A->>R: Score burst / estimate spike / ping-pong / churn
+    A->>R: Score burst/churn & append SHA-256 hash-chained audit entry
     A->>DB: COMMIT
     A-->>W: Broadcast bid_placed (+ lot_extended / outbid)
     A-->>C: 201 Created (X-Request-ID, server_now)
@@ -75,21 +79,23 @@ sequenceDiagram
 - **SHA-256 Certificates & PDF Export:** Every sold lot seals a deterministic canonical JSON payload into `certificates` with a SHA-256 digest. Inspect publicly at `/verify/:hash` or stream the editorial PDF from `GET /api/certificates/{hash}/pdf` (`fpdf2`).
 - **4-Stage Post-Win Fulfillment Tracker:** `Escrow Pending` → `Escrow Funded` → `Vault Inspection` → `Armored Transit & Delivered`.
 
-### Pillar 2 — Live Saleroom Simulator, Bid Analytics & Shill-Risk Engine
-- **Solo-Demo "Simulate Live Saleroom":** Toggle `Calm | Competitive | Fierce` on any live lot (`POST /api/lots/{id}/simulate`) to spawn realistic competing bids from `Paddle #8821 Geneva`, `Paddle #5504 Tokyo`, and `Paddle #3190 London`.
-- **Bid Trajectory & Hammer Estimator Chart:** Architectural SVG chart plotting valid bid progression against the low–high estimate band with a live velocity-adjusted projected hammer range.
-- **Integrity & Shill-Risk Scorer (`backend/risk_engine.py`):** Evaluates every bid for `burst_velocity`, `estimate_spike`, `rapid_ping_pong`, and `hold_churn`, surfacing alerts in **Admin → Compliance & Risk** (`Approve` / `Flag`).
+### Pillar 2 — Live Evening Sale Stage, Private Treaty & Explainable Comps
+- **Live Evening Sale Auctioneer Stage (`/evening-sale`):** Real-time synchronized rostrum supporting `On The Block`, `Going Once`, `Going Twice`, `Fair Warning`, `Hammer Down`, and `Passed` calls over `/ws/evening-sale` with Web Audio gavel acoustics and live paddle flashes.
+- **Explainable Valuation & Comps (`ValuationCompsPanel`):** Matches historical benchmark sales (`comparable_sales`), produces a `0–100` confidence gauge and projected hammer range, and explains each condition/provenance factor contribution.
+- **Private Treaty Desk (`backend/routers/private_treaty.py`):** Buyers, consignors, and admins negotiate offers/counters on `passed` lots with 10% escrow holds, competing hold release, and atomic `sold` settlement.
+- **Solo-Demo "Simulate Live Saleroom" & Shill-Risk Engine:** Toggle `Calm | Competitive | Fierce` on any live lot (`POST /api/lots/{id}/simulate`) while `backend/risk_engine.py` monitors `burst_velocity`, `estimate_spike`, `rapid_ping_pong`, and `hold_churn`.
 
-### Pillar 3 — Observability, Concurrency Benchmarks & ADRs
-- **Telemetry & Prometheus:** Every response carries `X-Request-ID`, structured JSON request logs record `duration_ms`, **`GET /metrics`** exports Prometheus counters/gauges, and **Admin → Telemetry** polls live p50/p95/p99 latencies, WS rooms, and bid conflict rates.
-- **Stress Harness (`backend/benchmark.py`):** Spins up an in-process app, runs 100 identical + 100 staggered/proxy bids, measures WS fan-out over 100 room clients, proves ledger conservation invariants, and writes [`BENCHMARKS.md`](BENCHMARKS.md).
+### Pillar 3 — Observability, Tamper-Evident Audit Chain, Benchmarks & ADRs
+- **Tamper-Evident SHA-256 Audit Chain (`backend/audit.py`):** Every audit entry chains `chain_seq`, `prev_hash`, and `entry_hash`, verifiable live via `GET /api/admin/audit/verify` in **Admin → Audit**.
+- **Telemetry & Prometheus:** Every response carries `X-Request-ID`, structured JSON logs record `duration_ms`, **`GET /metrics`** exports Prometheus metrics, and **Admin → Telemetry** polls live p50/p95/p99 latencies, WS rooms, and conflict rates.
+- **Stress Harness (`backend/benchmark.py`):** Runs 100 identical + 100 staggered/proxy bids, measures WS fan-out over 100 room clients, proves ledger conservation invariants, and updates [`BENCHMARKS.md`](BENCHMARKS.md).
 - **ADRs:** [`0001-dual-database-concurrency-locking.md`](docs/adr/0001-dual-database-concurrency-locking.md), [`0002-proxy-bidding-and-escrow-holds.md`](docs/adr/0002-proxy-bidding-and-escrow-holds.md), [`0003-3d-vitrine-and-spatial-lot-architecture.md`](docs/adr/0003-3d-vitrine-and-spatial-lot-architecture.md).
 
-### Pillar 4 — Executive Spatial UX & Deployment Readiness
+### Pillar 4 — 3D `.GLB` Authoring, Macro Loupe, Comparison & Spatial UX
 - **Colewest-Inspired Interactive Lot Location Map (`/`):** Switch instantly between the 4-wing **Architectural Salon Floorplan** and the **Global Vaults Vector Map**, with smooth pan/zoom, pointer parallax, numbered status-coded pins, floating preview cards, and real-time `/ws/catalog` sync.
-- **Editorial Lot Detail (`/lots/:id`):** Persistent `← Back to Lot Map` pill, full-width framed **3D Glass Vitrine** (`X-Ray`, `Explode`, `Labels`, `Auto-Rotate`, `Reset`), live bidding & proxy desk, procedural Web Audio synthesizer, and `Next Lot →` footer transition.
-- **Global Command Palette (`Ctrl + K` / `⌘ + K`):** Jump to any lot, switch maps, open Admin DB/Risk/Telemetry tabs, change demo role, toggle Warm Alabaster / Obsidian themes, mute audio, or trigger Saleroom Simulation.
-- **Live Deploy Configs:** Blueprints included at [`render.yaml`](render.yaml) (FastAPI + PostgreSQL) and [`frontend/vercel.json`](frontend/vercel.json) (SPA + API proxy rewrites).
+- **3D Glass Vitrine + `.GLB` Upload & Raycast Pins (`/lots/:id`):** Persistent `← Back to Lot Map` pill, lazy-loaded WebGL Glass Vitrine (`X-Ray`, `Explode`, `Labels`, `Author Pins`, `Auto-Rotate`, `Reset`), validated binary glTF 2.0 `.glb` upload/reset (`POST`/`DELETE /api/v1/lots/{id}/model`), and Three.js raycast spatial pin authoring (`PUT /api/v1/lots/{id}/annotations`).
+- **3× Optical Macro Loupe & Side-by-Side Comparison:** Inspect studio photography with the champagne-gold **3× Loupe** reticle (`MacroLoupe`), and queue up to 3 lots in `CompareDrawer` from cards, map pins, lot detail, or **`Ctrl + K` Command Palette**.
+- **Split-Origin Cloud Configs:** Configured for Render (`render.yaml`), Vercel (`frontend/vercel.json`), and Docker Compose (`docker-compose.yml`) with `VITE_API_BASE_URL` and `VITE_WS_BASE_URL` (`https://` REST + `wss://` WebSockets).
 
 ---
 
@@ -143,30 +149,40 @@ Set-Location frontend; npm run dev
 ```
 </details>
 
-### 3. Tests, Lint, Benchmarks & Build
+### 3. Tests, Lint, E2E Smoke, Showcase & Benchmarks
 ```powershell
 Set-Location C:\Users\shail\OneDrive\Documents\Desktop\luxe-auctions
-.\.venv\Scripts\python.exe -m pytest backend\tests -v
 .\.venv\Scripts\python.exe -m ruff check backend
+.\.venv\Scripts\python.exe -m bandit -r backend -x backend\tests -ll
+.\.venv\Scripts\python.exe -m pytest backend\tests -v
 .\.venv\Scripts\python.exe -m backend.benchmark
 
 Set-Location C:\Users\shail\OneDrive\Documents\Desktop\luxe-auctions\frontend
+npm test
 npm run build
+```
+
+With both local servers running (`.\start.bat`), you can also run the headless Microsoft Edge E2E smoke suite or capture `1440×900` showcase PNGs into `docs/media/`:
+```powershell
+node frontend\scripts\e2e_smoke.mjs
+node frontend\scripts\capture_showcase.mjs
 ```
 
 ---
 
 ## Live Deployment Guide (Render + Vercel)
 
+See [`docs/DEPLOYMENT_CHECKLIST.md`](docs/DEPLOYMENT_CHECKLIST.md) for the full pre-flight & post-deploy verification checklist.
+
 1. **Backend & PostgreSQL on Render (`render.yaml`):**
    - Push this repo to GitHub and create a **Blueprint** pointing at `render.yaml`.
-   - Render provisions a managed PostgreSQL database (`luxe-auctions-db`) and web service (`luxe-auctions-api`), automatically running `alembic -c backend/alembic.ini upgrade head` on build (`backend/config.py` auto-converts `postgres://` to `postgresql+asyncpg://`).
+   - Render provisions a managed PostgreSQL database (`luxe-auctions-db`) and web service (`luxe-auctions-api`), automatically running `alembic -c backend/alembic.ini upgrade head` at startup (`backend/config.py` auto-converts `postgres://` to `postgresql+asyncpg://`).
    - Set `CORS_ORIGINS` to your deployed Vercel domain (e.g., `https://luxe-auctions.vercel.app`).
    - Seed once via Render Shell: `python -m backend.seed`.
 2. **Frontend on Vercel (`frontend/vercel.json`):**
    - Import the repo into Vercel with **Root Directory = `frontend`**.
-   - Update the `destination` host inside `frontend/vercel.json` if your Render service URL differs, and set `VITE_API_BASE_URL` if calling the backend directly for WebSockets (`/ws/*` requires connecting directly to the Render WSS host, since Vercel rewrites proxy HTTP only).
-3. **Production Security Flags:** Ensure `ENVIRONMENT=production`, `ENABLE_DEMO_LOGIN=false`, `COOKIE_SECURE=true`, and a strong `JWT_SECRET_KEY`.
+   - Update the `destination` host inside `frontend/vercel.json` if your Render service URL differs, and set `VITE_WS_BASE_URL=wss://<your-api>.onrender.com` (and optionally `VITE_API_BASE_URL=https://<your-api>.onrender.com`) so WebSockets connect cleanly over TLS.
+3. **Production Security Flags:** Ensure `ENVIRONMENT=production`, `ENABLE_DEMO_LOGIN=false`, `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`, and a strong `JWT_SECRET_KEY`.
 
 ---
 

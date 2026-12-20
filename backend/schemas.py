@@ -1,7 +1,7 @@
 """Pydantic v2 request and response schemas (Python 3.9+ compatible annotations)."""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -19,6 +19,7 @@ class UserPublic(BaseModel):
     is_active: bool
     is_demo: bool
     credit_limit_cents: int = 250_000_000
+    totp_enabled: bool = False
     created_at: datetime
 
 
@@ -105,11 +106,15 @@ class ProvenanceEventInput(BaseModel):
 
 
 class SpatialAnnotation(BaseModel):
-    id: str
-    label: str
-    detail: str
+    id: str = ""
+    label: str = Field(min_length=1, max_length=80)
+    detail: str = Field(default="", max_length=320)
     part: str = "body"
     position: List[float] = Field(default_factory=lambda: [0.0, 0.5, 0.0])
+
+
+class UpdateAnnotationsRequest(BaseModel):
+    annotations: List[SpatialAnnotation] = Field(default_factory=list)
 
 
 class BidOut(BaseModel):
@@ -366,6 +371,48 @@ class RiskReviewRequest(BaseModel):
     action: str  # approve | flag
 
 
+class MfaSetupResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+    totp_enabled: bool
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+class WebhookCreateRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    url: str = Field(min_length=8, max_length=500)
+    secret: Optional[str] = Field(default=None, max_length=128)
+    events: List[str] = Field(default_factory=lambda: ["bid.placed", "lot.extended", "lot.closed", "risk.flagged"])
+
+
+class WebhookEndpointOut(BaseModel):
+    id: str
+    name: str
+    url: str
+    secret_preview: str
+    events: List[str]
+    is_active: bool
+    created_at: datetime
+
+
+class WebhookDeliveryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    endpoint_id: str
+    event_type: str
+    payload_json: str
+    signature: str
+    status_code: Optional[int] = None
+    attempt_count: int
+    status: str
+    error_message: Optional[str] = None
+    created_at: datetime
+
+
 # ── Consignor & Admin ─────────────────────────────────────────────────────────
 
 
@@ -514,6 +561,9 @@ class AuditLogOut(BaseModel):
     entity_id: str
     ip_address: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    chain_seq: Optional[int] = None
+    prev_hash: Optional[str] = None
+    entry_hash: Optional[str] = None
     created_at: datetime
 
 
@@ -522,3 +572,130 @@ class AuditLogListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class AuditVerifyResponse(BaseModel):
+    valid: bool
+    total_checked: int
+    first_broken_id: Optional[str] = None
+    latest_hash: str
+
+
+class ValuationFactorOut(BaseModel):
+    label: str
+    impact_pct: float
+    impact_cents: int
+    rationale: str
+
+
+class ComparableSaleOut(BaseModel):
+    id: str
+    category: str
+    title: str
+    house_name: str
+    sale_year: int
+    hammer_price_cents: int
+    condition_grade: str
+    provenance_tier: str
+    reference_code: str
+    relevance_score: float
+
+
+class ValuationReportOut(BaseModel):
+    lot_id: str
+    lot_number: str
+    category: str
+    comp_median_cents: int
+    expected_low_cents: int
+    expected_mid_cents: int
+    expected_high_cents: int
+    confidence_score: int
+    factors: List[ValuationFactorOut]
+    comparables: List[ComparableSaleOut]
+
+
+class EveningSaleStartRequest(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=160)
+    lot_ids: Optional[List[str]] = None
+
+
+class EveningSaleCallRequest(BaseModel):
+    call_stage: Literal[
+        "on_the_block",
+        "going_once",
+        "going_twice",
+        "fair_warning",
+        "hammer_down",
+        "passed",
+    ]
+
+
+class EveningSaleSessionOut(BaseModel):
+    id: str
+    title: str
+    status: str
+    lot_queue: List[str]
+    current_index: int
+    call_stage: str
+    started_at: Optional[datetime] = None
+    updated_at: datetime
+
+
+class EveningSaleQueueItemOut(BaseModel):
+    id: str
+    lot_number: str
+    title: str
+    maker: str
+    status: str
+    current_price_cents: int
+    estimate_low_cents: int
+    estimate_high_cents: int
+    primary_image_url: Optional[str] = None
+    salon_wing: str
+    is_current: bool = False
+
+
+class EveningSaleStateOut(BaseModel):
+    session: Optional[EveningSaleSessionOut] = None
+    active_lot: Optional[Dict[str, Any]] = None
+    queue_preview: List[EveningSaleQueueItemOut] = Field(default_factory=list)
+    recent_events: List[Dict[str, Any]] = Field(default_factory=list)
+    server_now: datetime
+
+
+class PrivateOfferCreateRequest(BaseModel):
+    offer_cents: int = Field(gt=0)
+    note: str = Field(default="", max_length=1000)
+
+
+class PrivateOfferCounterRequest(BaseModel):
+    counter_cents: int = Field(gt=0)
+    note: str = Field(default="", max_length=1000)
+
+
+class PrivateOfferRespondRequest(BaseModel):
+    action: Literal["accept", "reject", "withdraw"]
+    note: str = Field(default="", max_length=1000)
+
+
+class PrivateOfferOut(BaseModel):
+    id: str
+    lot_id: str
+    lot_number: str
+    lot_title: str
+    lot_status: str
+    lot_estimate_low_cents: int
+    lot_estimate_high_cents: int
+    lot_primary_image_url: Optional[str] = None
+    buyer_id: str
+    buyer_handle: str
+    buyer_name: str
+    consignor_id: str
+    offer_cents: int
+    counter_cents: Optional[int] = None
+    status: str
+    note: str
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+

@@ -21,6 +21,8 @@ const STATUS_TABS = [
   { key: "all", label: "All" },
   { key: "live", label: "Live" },
   { key: "upcoming", label: "Upcoming" },
+  { key: "passed", label: "Passed · Treaty" },
+  { key: "sold", label: "Sold" },
   { key: "closed", label: "Closed" },
 ];
 

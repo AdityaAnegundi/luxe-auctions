@@ -21,6 +21,7 @@ from backend.schemas import (
     LotSummaryOut,
     PlaceBidRequest,
     PlaceBidResponse,
+    ValuationReportOut,
     WatchlistToggleResponse,
 )
 from backend.security import get_current_user, get_optional_user
@@ -31,10 +32,12 @@ from backend.serializers import (
     serialize_lot_detail,
     serialize_lot_summary,
 )
+from backend.totp import verify_totp_code
+from backend.valuation_engine import compute_lot_valuation
 
 router = APIRouter(prefix="/lots", tags=["lots"])
 
-PUBLIC_STATUSES = ("upcoming", "live", "closed")
+PUBLIC_STATUSES = ("upcoming", "live", "closed", "passed", "sold")
 
 
 @router.get("", response_model=CatalogListResponse)
@@ -69,7 +72,7 @@ async def list_lots(
         if norm_status not in PUBLIC_STATUSES:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid status filter. Use live, upcoming, or closed.",
+                detail="Invalid status filter. Use live, upcoming, closed, passed, or sold.",
             )
         filters.append(Lot.status == norm_status)
 
@@ -212,6 +215,7 @@ async def submit_bid(
     request: Request,
     current_user: User = Depends(get_current_user),
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    mfa_code: Optional[str] = Header(default=None, alias="X-MFA-Code"),
 ):
     settings = get_settings()
     await enforce_rate_limit(
@@ -220,6 +224,16 @@ async def submit_bid(
         limit=settings.bid_rate_limit_per_minute,
         user_id=current_user.id,
     )
+    # Step-up MFA check for high-value bids (>= $1,000,000) when user has TOTP enabled
+    if current_user.totp_enabled and payload.amount_cents >= 100_000_000:
+        if not verify_totp_code(current_user.totp_secret, mfa_code):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={
+                    "code": "mfa_step_up_required",
+                    "detail": "Step-up 6-digit MFA code (X-MFA-Code header) is required for bids of $1,000,000 or more.",
+                },
+            )
     req_key = (idempotency_key or payload.client_request_id or "").strip() or None
 
     try:
@@ -279,3 +293,20 @@ async def toggle_watchlist(
     session.add(WatchlistItem(user_id=current_user.id, lot_id=lot_id))
     await session.commit()
     return WatchlistToggleResponse(lot_id=lot_id, is_watched=True)
+
+
+@router.get("/{lot_id}/valuation", response_model=ValuationReportOut)
+async def get_lot_valuation(
+    lot_id: str,
+    viewer: Optional[User] = Depends(get_optional_user),
+    session: AsyncSession = Depends(get_db),
+) -> ValuationReportOut:
+    lot = await session.scalar(select(Lot).where(Lot.id == lot_id))
+    if lot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Auction lot not found.")
+    is_public = lot.status in PUBLIC_STATUSES
+    is_privileged = viewer is not None and (viewer.role == "admin" or viewer.id == lot.consignor_id)
+    if not is_public and not is_privileged:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Auction lot not found.")
+    report = await compute_lot_valuation(session, lot_id)
+    return ValuationReportOut(**report)

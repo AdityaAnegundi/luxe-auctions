@@ -3,7 +3,9 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { ContactShadows, Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
+import { buildApiUrl } from "../../lib/api";
 import type { LotCategory, SpatialAnnotation } from "../../lib/types";
+import { normalizeRaycastPoint } from "../../lib/vitrineHelpers";
 import { GlbModelLoader } from "./GlbModelLoader";
 import { SpatialCallouts } from "./SpatialCallouts";
 import { WatchShowcaseModel } from "./models/WatchModel";
@@ -24,6 +26,9 @@ interface GlassVitrineCanvasProps {
   labels: boolean;
   autoRotate: boolean;
   resetSignal: number;
+  authorMode?: boolean;
+  draftPin?: [number, number, number] | null;
+  onSurfacePick?: (position: [number, number, number]) => void;
 }
 
 function defaultCamera(category: LotCategory): [number, number, number] {
@@ -262,8 +267,12 @@ function VitrineScene({
   labels,
   autoRotate,
   resetSignal,
+  authorMode = false,
+  draftPin = null,
+  onSurfacePick,
 }: GlassVitrineCanvasProps) {
   const controlsRef = useRef<OrbitControlsImpl>(null);
+  const stageGroupRef = useRef<THREE.Group>(null);
   const camGoalRef = useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
 
   useEffect(() => {
@@ -301,7 +310,7 @@ function VitrineScene({
   })();
 
   const modelNode = modelUrl ? (
-    <GlbModelLoader url={modelUrl} xray={xray} explode={explode} fallback={procedural} />
+    <GlbModelLoader url={buildApiUrl(modelUrl)} category={category} xray={xray} explode={explode} fallback={procedural} />
   ) : (
     procedural
   );
@@ -350,10 +359,24 @@ function VitrineScene({
       </Environment>
 
       <GlassVitrineCase category={category} theme={theme} explode={explode} />
-      <group position={[0, 0.25, 0]}>
+      <group
+        ref={stageGroupRef}
+        position={[0, 0.25, 0]}
+        onClick={(e) => {
+          if (!authorMode || !onSurfacePick || !stageGroupRef.current) return;
+          e.stopPropagation();
+          const local = stageGroupRef.current.worldToLocal(e.point.clone());
+          onSurfacePick(normalizeRaycastPoint([local.x, local.y, local.z]));
+        }}
+      >
         <LotTransitionStage lotKey={lotKey}>
           {modelNode}
-          <SpatialCallouts annotations={annotations} visible={labels} explode={explode} />
+          <SpatialCallouts
+            annotations={annotations}
+            visible={labels}
+            explode={explode}
+            draftPin={draftPin}
+          />
         </LotTransitionStage>
       </group>
 

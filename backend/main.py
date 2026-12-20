@@ -11,12 +11,27 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from backend.config import IMAGES_DIR, STATIC_DIR, UPLOADS_DIR, get_settings
+from backend.config import IMAGES_DIR, MODELS_DIR, STATIC_DIR, UPLOADS_DIR, get_settings
 from backend.database import dispose_engine, init_schema, utc_now
 from backend.lifecycle import lifecycle_loop
 from backend.observability import telemetry
-from backend.routers import admin, admin_db, auth, consignor, dashboard, extras, lots, ws
+from backend.routers import (
+    admin,
+    admin_db,
+    auth,
+    consignor,
+    dashboard,
+    evening_sale,
+    extras,
+    lot_media,
+    lots,
+    private_treaty,
+    webhooks_admin,
+    ws,
+)
 from backend.simulator import simulator
+from backend.webhooks import drain_pending_webhooks
+from backend.ws_manager import ws_manager
 
 logging.basicConfig(
     level=logging.INFO,
@@ -30,12 +45,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
     # Ensure schema exists in local dev if migrations weren't run yet.
     if not settings.is_production:
         await init_schema()
 
     stop_event = asyncio.Event()
+    await ws_manager.start_pubsub()
     worker_task = None
     if settings.enable_lifecycle_worker:
         worker_task = asyncio.create_task(
@@ -50,6 +67,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             worker_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await worker_task
+        await ws_manager.stop_pubsub()
+        await drain_pending_webhooks()
         await dispose_engine()
 
 
@@ -94,6 +113,7 @@ def create_app() -> FastAPI:
     STATIC_DIR.mkdir(parents=True, exist_ok=True)
     IMAGES_DIR.mkdir(parents=True, exist_ok=True)
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/healthz", tags=["system"])
@@ -108,10 +128,15 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix
     app.include_router(auth.router, prefix=prefix)
     app.include_router(lots.router, prefix=prefix)
+    app.include_router(lot_media.router, prefix=prefix)
     app.include_router(dashboard.router, prefix=prefix)
     app.include_router(consignor.router, prefix=prefix)
     app.include_router(admin.router, prefix=prefix)
+    app.include_router(evening_sale.router)
+    app.include_router(private_treaty.router)
+    app.include_router(admin.audit_root_router)
     app.include_router(admin_db.router)
+    app.include_router(webhooks_admin.router)
     app.include_router(extras.router)
     app.include_router(ws.router)
 

@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
+  Box,
+  Check,
   CheckCircle2,
   Clock,
   FileText,
   Heart,
   MapPin,
+  Pencil,
   Play,
+  Plus,
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
 import { apiRequest, ApiError } from "../lib/api";
 import { audioEngine } from "../lib/audioEngine";
@@ -28,21 +34,35 @@ import {
   getIncrementCents,
   parseDollarsToCents,
 } from "../lib/format";
+import { appendSpatialPin, createSpatialPin } from "../lib/vitrineHelpers";
 import { ResilientSocket, type WsStatus } from "../lib/ws";
-import type { BidEntry, CatalogListResponse, LotDetail, LotSummary, PlaceBidResponse } from "../lib/types";
+import type { BidEntry, CatalogListResponse, LotDetail, LotSummary, PlaceBidResponse, SpatialAnnotation } from "../lib/types";
 import { useAuth } from "../context/AuthContext";
+import { useCompare } from "../context/CompareContext";
+import { useCurrency } from "../context/CurrencyContext";
 import { useTheme } from "../context/ThemeContext";
 import { useToast } from "../context/ToastContext";
 import { useCountdown } from "../hooks/useCountdown";
-import { GlassVitrineCanvas } from "../components/vitrine/GlassVitrineCanvas";
+import { VitrineErrorBoundary } from "../components/vitrine/VitrineErrorBoundary";
 import { VitrineHud } from "../components/vitrine/VitrineHud";
+import { ModelUploadPanel } from "../components/vitrine/ModelUploadModal";
+import { MacroLoupe } from "../components/ui/MacroLoupe";
+import { Modal } from "../components/ui/Modal";
+
+const GlassVitrineCanvas = lazy(() =>
+  import("../components/vitrine/GlassVitrineCanvas").then((m) => ({ default: m.GlassVitrineCanvas })),
+);
 import { ReserveBadge, StatusPill } from "../components/catalog/StatusPill";
 import { BidTrajectoryChart } from "../components/analytics/BidTrajectoryChart";
+import { ValuationCompsPanel } from "../components/analytics/ValuationCompsPanel";
+import { PrivateTreatyDesk } from "../components/treaty/PrivateTreatyDesk";
 
 export function LotDetailPage() {
   const { lotId } = useParams<{ lotId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { isComparing, toggleCompare } = useCompare();
+  const { formatMoney, formatRange, currency } = useCurrency();
   const { theme } = useTheme();
   const { pushToast } = useToast();
 
@@ -67,12 +87,25 @@ export function LotDetailPage() {
   const [submitting, setSubmitting] = useState(false);
   const [bidError, setBidError] = useState<string | null>(null);
   const [bidErrorCode, setBidErrorCode] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState("");
   const [softCloseFlash, setSoftCloseFlash] = useState(false);
 
   // Solo-Demo Saleroom Bot Simulator state
   const [simRunning, setSimRunning] = useState(false);
   const [simIntensity, setSimIntensity] = useState<"calm" | "competitive" | "fierce">("competitive");
   const [simBusy, setSimBusy] = useState(false);
+  const [dossierTab, setDossierTab] = useState<"dossier" | "valuation">("dossier");
+
+  // 3D Authoring (Raycast Spatial Pins + .GLB Asset Uploader)
+  const [authorMode, setAuthorMode] = useState(false);
+  const [draftPin, setDraftPin] = useState<[number, number, number] | null>(null);
+  const [pinLabel, setPinLabel] = useState("");
+  const [pinDetail, setPinDetail] = useState("");
+  const [editingPinId, setEditingPinId] = useState<string | null>(null);
+  const [editPinLabel, setEditPinLabel] = useState("");
+  const [editPinDetail, setEditPinDetail] = useState("");
+  const [savingPins, setSavingPins] = useState(false);
+  const [modelModalOpen, setModelModalOpen] = useState(false);
 
   const lastTickSecRef = useRef<number | null>(null);
   const userHandleRef = useRef<string | null>(null);
@@ -235,11 +268,12 @@ export function LotDetailPage() {
           }
         } else if (env.type === "lot_closed") {
           const won = Boolean(userHandleRef.current && p.winner_handle === userHandleRef.current);
+          const nextStatus = ((p.status as string) || "closed") as LotDetail["status"];
           setLot((prev) =>
             prev
               ? {
                   ...prev,
-                  status: "closed",
+                  status: nextStatus,
                   winner_handle: (p.winner_handle as string | null) ?? null,
                   you_won: won,
                   cert_hash: (p.cert_hash as string | null) ?? prev.cert_hash,
@@ -328,9 +362,11 @@ export function LotDetailPage() {
     }
 
     try {
+      const reqHeaders: Record<string, string> = { "Idempotency-Key": requestId };
+      if (mfaCode.trim()) reqHeaders["X-MFA-Code"] = mfaCode.trim();
       const res = await apiRequest<PlaceBidResponse>(`/api/v1/lots/${lot.id}/bids`, {
         method: "POST",
-        headers: { "Idempotency-Key": requestId },
+        headers: reqHeaders,
         body: JSON.stringify({ amount_cents: amountCents, is_proxy: isProxy, client_request_id: requestId }),
       });
 
@@ -503,7 +539,19 @@ export function LotDetailPage() {
                 {lot.subtitle} — {lot.maker}
               </p>
             </div>
-            <div className="lg:col-span-3 flex lg:justify-end">
+            <div className="lg:col-span-3 flex flex-wrap lg:justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => toggleCompare(lot)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-[10.5px] uppercase tracking-[0.14em] transition-colors ${
+                  isComparing(lot.id)
+                    ? "bg-[var(--accent-gold)] text-[#141416] border-[var(--accent-gold)] font-medium"
+                    : "border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[var(--text-secondary)]"
+                }`}
+              >
+                {isComparing(lot.id) ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                {isComparing(lot.id) ? "Comparing" : "Compare"}
+              </button>
               <button
                 type="button"
                 onClick={handleToggleWatch}
@@ -547,7 +595,13 @@ export function LotDetailPage() {
             </div>
             <div className="py-4 px-0 sm:px-5">
               <div className="editorial-label text-[var(--text-muted)]">
-                {lot.status === "closed" ? "Hammer Price" : lot.bid_count > 0 ? "Live Bid" : "Opening Bid"}
+                {lot.status === "closed" || lot.status === "sold"
+                  ? "Hammer Price"
+                  : lot.status === "passed"
+                  ? "High Salon Bid"
+                  : lot.bid_count > 0
+                  ? "Live Bid"
+                  : "Opening Bid"}
               </div>
               <div className="font-mono text-xl font-medium tabular-nums mt-0.5 text-[var(--text-primary)]">
                 {formatUsd(displayPrice)}
@@ -565,7 +619,9 @@ export function LotDetailPage() {
                   isFinal30s ? "text-[var(--accent-bordeaux)] font-semibold animate-pulse" : "text-[var(--text-primary)]"
                 }`}
               >
-                {lot.status === "closed" ? "CLOSED" : formatCountdown(remainingMs)}
+                {lot.status === "closed" || lot.status === "passed" || lot.status === "sold"
+                  ? lot.status.toUpperCase()
+                  : formatCountdown(remainingMs)}
               </div>
               {lot.extension_count > 0 && (
                 <div className="text-[10px] font-mono uppercase text-[var(--accent-gold-ink)]">
@@ -578,27 +634,251 @@ export function LotDetailPage() {
 
         {/* FULL-WIDTH FRAMED 3D GLASS VITRINE PAIRED WITH LIVE WEBSOCKET BIDDING & PROXY MAX PANEL */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* 3D Glass Vitrine Frame */}
+          {/* 3D Glass Vitrine Frame (Lazy-Loaded + WebGL ErrorBoundary) */}
           <div className="lg:col-span-8 relative rounded-sm border border-[var(--border-subtle)] overflow-hidden min-h-[460px] lg:min-h-[600px] bg-[var(--bg-elevated)]">
-            <GlassVitrineCanvas
-              lotKey={lot.id}
-              category={lot.category}
-              variant={lot.model_variant}
-              palette={lot.model_palette}
-              modelUrl={lot.model_url}
-              annotations={lot.annotations}
-              theme={theme}
-              xray={xray}
-              explode={explode}
-              labels={labels}
-              autoRotate={autoRotate}
-              resetSignal={resetSignal}
-            />
+            <VitrineErrorBoundary fallbackImageUrl={lot.primary_image_url} title={lot.title}>
+              <Suspense
+                fallback={
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-3 studio-backdrop animate-pulse">
+                    <div className="font-serif text-3xl text-[var(--accent-gold-ink)]">Loading 3D Glass Vitrine…</div>
+                    <div className="editorial-label text-[var(--text-muted)]">Initializing WebGL shader stage</div>
+                  </div>
+                }
+              >
+                <GlassVitrineCanvas
+                  lotKey={lot.id}
+                  category={lot.category}
+                  variant={lot.model_variant}
+                  palette={lot.model_palette}
+                  modelUrl={lot.model_url}
+                  annotations={lot.annotations}
+                  theme={theme}
+                  xray={xray}
+                  explode={explode}
+                  labels={labels}
+                  autoRotate={autoRotate && !authorMode}
+                  resetSignal={resetSignal}
+                  authorMode={authorMode}
+                  draftPin={draftPin}
+                  onSurfacePick={(pos) => {
+                    audioEngine.click();
+                    setDraftPin(pos);
+                  }}
+                />
+              </Suspense>
+            </VitrineErrorBoundary>
             <div className="absolute top-4 left-4 z-20 pointer-events-none">
               <span className="px-3 py-1 rounded-full glass-hud text-[9.5px] font-mono uppercase tracking-[0.16em] text-[var(--accent-gold-ink)]">
-                Interactive 3D Glass Vitrine · Drag to Orbit
+                {authorMode
+                  ? "Author Mode · Click 3D Surface to Place Pin"
+                  : lot.model_url
+                  ? "Custom glTF 2.0 Showcase · Drag to Orbit"
+                  : "Interactive 3D Glass Vitrine · Drag to Orbit"}
               </span>
             </div>
+
+            {authorMode && (user?.role === "admin" || lot.is_own_lot) && (
+              <div className="absolute top-4 right-4 z-30 w-80 max-w-[90vw] glass-hud-strong rounded-sm border border-[var(--border-gold)] p-4 space-y-3 shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <span className="editorial-label text-[var(--accent-gold-ink)]">
+                    Spatial Pin Authoring ({lot.annotations.length}/12)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthorMode(false);
+                      setDraftPin(null);
+                      setEditingPinId(null);
+                    }}
+                    className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {draftPin ? (
+                  <div className="space-y-2 p-2.5 rounded-sm bg-[var(--bg-subtle)] border border-[var(--border-subtle)]">
+                    <div className="font-mono text-[10px] text-[var(--accent-gold-ink)]">
+                      Hit Coords: [{draftPin.join(", ")}]
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Callout title (e.g., Enamel Bezel)"
+                      value={pinLabel}
+                      onChange={(e) => setPinLabel(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-sm editorial-input text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Specialist observation…"
+                      value={pinDetail}
+                      onChange={(e) => setPinDetail(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-sm editorial-input text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!pinLabel.trim()) return;
+                        const next = createSpatialPin(pinLabel, pinDetail, draftPin);
+                        const res = appendSpatialPin(lot.annotations, next);
+                        if (res.limitReached) {
+                          pushToast({ tone: "danger", title: "Max 12 pins allowed" });
+                          return;
+                        }
+                        setLot({ ...lot, annotations: res.pins });
+                        setLabels(true);
+                        setDraftPin(null);
+                        setPinLabel("");
+                        setPinDetail("");
+                      }}
+                      className="w-full py-1.5 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] text-[10.5px] font-mono uppercase tracking-wider"
+                    >
+                      Drop Pin on Surface
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-[var(--text-muted)] italic">
+                    Click anywhere on the 3D artifact surface to capture local coordinates.
+                  </div>
+                )}
+
+                {lot.annotations.length > 0 && (
+                  <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                    {lot.annotations.map((ann: SpatialAnnotation, idx: number) =>
+                      editingPinId === ann.id ? (
+                        <div
+                          key={ann.id}
+                          className="p-2 rounded bg-[var(--bg-subtle)] border border-[var(--border-gold)] space-y-1.5"
+                        >
+                          <input
+                            type="text"
+                            value={editPinLabel}
+                            onChange={(e) => setEditPinLabel(e.target.value)}
+                            placeholder="Pin title"
+                            className="w-full px-2 py-1 rounded-sm editorial-input text-[11px]"
+                          />
+                          <input
+                            type="text"
+                            value={editPinDetail}
+                            onChange={(e) => setEditPinDetail(e.target.value)}
+                            placeholder="Observation…"
+                            className="w-full px-2 py-1 rounded-sm editorial-input text-[11px]"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!editPinLabel.trim()) return;
+                                setLot({
+                                  ...lot,
+                                  annotations: lot.annotations.map((p) =>
+                                    p.id === ann.id
+                                      ? { ...p, label: editPinLabel.trim(), detail: editPinDetail.trim() }
+                                      : p,
+                                  ),
+                                });
+                                setEditingPinId(null);
+                              }}
+                              className="flex-1 py-1 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] text-[10px] font-mono uppercase"
+                            >
+                              Update
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPinId(null)}
+                              className="px-2 py-1 rounded-sm border border-[var(--border-subtle)] text-[10px] font-mono uppercase text-[var(--text-muted)]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          key={ann.id}
+                          className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded bg-[var(--bg-canvas)]/70 border border-[var(--border-subtle)]"
+                        >
+                          <span className="truncate">
+                            <span className="font-mono text-[var(--accent-gold-ink)] mr-1">
+                              {String(idx + 1).padStart(2, "0")}
+                            </span>
+                            {ann.label}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPinId(ann.id);
+                                setEditPinLabel(ann.label);
+                                setEditPinDetail(ann.detail);
+                              }}
+                              className="text-[var(--accent-gold-ink)] hover:opacity-75"
+                              title="Edit pin"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingPinId === ann.id) setEditingPinId(null);
+                                setLot({
+                                  ...lot,
+                                  annotations: lot.annotations.filter((p) => p.id !== ann.id),
+                                });
+                              }}
+                              className="text-[var(--danger-text)] hover:opacity-75"
+                              title="Delete pin"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1 border-t border-[var(--border-subtle)]">
+                  <button
+                    type="button"
+                    disabled={savingPins}
+                    onClick={async () => {
+                      setSavingPins(true);
+                      try {
+                        const res = await apiRequest<{ annotations: SpatialAnnotation[] }>(
+                          `/api/v1/lots/${lot.id}/annotations`,
+                          {
+                            method: "PUT",
+                            body: JSON.stringify({ annotations: lot.annotations }),
+                          },
+                        );
+                        setLot({ ...lot, annotations: res.annotations });
+                        audioEngine.bidChime(true);
+                        pushToast({ tone: "gold", title: "Spatial Pins Persisted" });
+                      } catch (err) {
+                        pushToast({
+                          tone: "danger",
+                          title: "Save Failed",
+                          message: err instanceof ApiError ? err.message : undefined,
+                        });
+                      } finally {
+                        setSavingPins(false);
+                      }
+                    }}
+                    className="flex-1 py-1.5 rounded-sm bg-[var(--accent-bordeaux)] text-[#F6F2EB] border border-[var(--accent-gold)] text-[10px] font-mono uppercase tracking-wider disabled:opacity-50"
+                  >
+                    {savingPins ? "Saving…" : "Save Pins"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModelModalOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-sm border border-[var(--border-gold)] text-[var(--accent-gold-ink)] text-[10px] font-mono uppercase"
+                  >
+                    <Box className="w-3 h-3" /> .GLB
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="absolute bottom-4 left-4 right-4 z-20 flex justify-center pointer-events-none">
               <div className="pointer-events-auto">
                 <VitrineHud
@@ -606,11 +886,19 @@ export function LotDetailPage() {
                   explode={explode}
                   labels={labels}
                   autoRotate={autoRotate}
+                  canAuthor={Boolean(user && (user.role === "admin" || lot.is_own_lot))}
+                  authorMode={authorMode}
                   onToggleXray={() => setXray((v) => !v)}
                   onToggleExplode={() => setExplode((v) => !v)}
                   onToggleLabels={() => setLabels((v) => !v)}
                   onToggleAutoRotate={() => setAutoRotate((v) => !v)}
                   onResetCamera={() => setResetSignal((n) => n + 1)}
+                  onToggleAuthor={() => {
+                    setAuthorMode((v) => !v);
+                    setLabels(true);
+                    setDraftPin(null);
+                    setEditingPinId(null);
+                  }}
                 />
               </div>
             </div>
@@ -627,22 +915,35 @@ export function LotDetailPage() {
                 <div className="flex items-start justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
                   <div>
                     <div className="editorial-label text-[var(--text-muted)]">
-                      {lot.status === "closed" ? "Hammer Result" : lot.bid_count > 0 ? "Current High Bid" : "Opening Bid"}
+                      {lot.status === "closed" || lot.status === "sold"
+                        ? "Hammer Result"
+                        : lot.status === "passed"
+                        ? "Private Treaty Eligible"
+                        : lot.bid_count > 0
+                        ? "Current High Bid"
+                        : "Opening Bid"}
                     </div>
                     <div className="font-mono text-3xl font-medium tabular-nums mt-1 text-[var(--text-primary)]">
-                      {formatUsd(displayPrice)}
+                      {formatMoney(displayPrice)}
                     </div>
+                    {currency !== "USD" && (
+                      <div className="text-[9.5px] font-mono text-[var(--text-muted)]">
+                        ≈ {formatUsd(displayPrice)} · Settled in USD
+                      </div>
+                    )}
                   </div>
                   <div className="text-right">
                     <div className="editorial-label text-[var(--text-muted)]">
-                      {lot.status === "closed" ? "Winner" : "Leading"}
+                      {lot.status === "closed" || lot.status === "sold" ? "Winner" : "Leading"}
                     </div>
                     <div className="font-mono text-xs mt-1.5 inline-flex items-center gap-1 text-[var(--text-primary)]">
                       {(lot.you_are_leading || lot.you_won) && (
                         <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent-gold)]" />
                       )}
-                      {lot.status === "closed"
+                      {lot.status === "closed" || lot.status === "sold"
                         ? lot.winner_handle || "Unsold"
+                        : lot.status === "passed"
+                        ? "Passed (Open)"
                         : lot.high_bidder_handle || "—"}
                     </div>
                   </div>
@@ -739,6 +1040,16 @@ export function LotDetailPage() {
                         />
                       </div>
 
+                      {bidErrorCode === "mfa_step_up_required" && (
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="Enter 6-digit MFA code"
+                          value={mfaCode}
+                          onChange={(e) => setMfaCode(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-sm editorial-input font-mono text-xs tracking-[0.2em]"
+                        />
+                      )}
                       {bidError && (
                         <div className="text-[11px] rounded-sm px-3 py-2 bg-[var(--danger-bg)] text-[var(--danger-text)] border border-[var(--danger-border)] space-y-1.5">
                           <div>{bidError}</div>
@@ -770,11 +1081,21 @@ export function LotDetailPage() {
                       </button>
                     </form>
                   </div>
+                ) : lot.status === "passed" ? (
+                  <PrivateTreatyDesk
+                    lotId={lot.id}
+                    lotStatus={lot.status}
+                    allowSubmit
+                    defaultOfferCents={Math.round(lot.estimate_low_cents * 0.9)}
+                    onSettled={loadLot}
+                  />
                 ) : (
                   <div className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 text-sm text-[var(--text-secondary)] leading-relaxed space-y-3">
                     <p>
                       {lot.status === "upcoming"
                         ? "Preview mode — inspect this piece inside the 3D Glass Vitrine before bidding opens. Add it to your watchlist for live opening alerts."
+                        : lot.status === "sold"
+                        ? `Settled via Private Treaty${lot.winner_handle ? ` to ${lot.winner_handle}` : ""} at ${formatMoney(lot.current_price_cents)}.`
                         : lot.winner_handle
                           ? `Auction closed — hammered sold to ${lot.winner_handle} at ${formatUsd(lot.current_price_cents)}.`
                           : "Auction closed — lot did not meet confidential reserve."}
@@ -796,71 +1117,117 @@ export function LotDetailPage() {
               <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1.5 text-[11px] font-mono text-[var(--text-muted)]">
                 <div className="flex justify-between">
                   <span>Tiered Buyer&apos;s Premium (25/20/15%)</span>
-                  <span>+{formatUsd(estimatedPremium)}</span>
+                  <span>+{formatMoney(estimatedPremium)}</span>
                 </div>
                 <div className="flex justify-between text-[var(--text-primary)] font-medium">
                   <span>All-in Est. incl. Buyer&apos;s Premium</span>
-                  <span>{formatUsd(allInEstimateCents)}</span>
+                  <span>{formatMoney(allInEstimateCents)}</span>
                 </div>
                 {lot.status === "live" && (
                   <div className="flex justify-between">
                     <span>10% Refundable Bid Hold</span>
-                    <span className="text-[var(--accent-gold-ink)]">{formatUsd(activeHoldCents)}</span>
+                    <span className="text-[var(--accent-gold-ink)]">{formatMoney(activeHoldCents)}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Vault Origin</span>
-                  <span className="text-[var(--text-secondary)]">{lot.vault_region}</span>
+                  <span>Estimate Range</span>
+                  <span className="text-[var(--text-secondary)]">{formatRange(lot.estimate_low_cents, lot.estimate_high_cents)}</span>
+                </div>
+                <div className="flex justify-between text-[9.5px] opacity-80 pt-1">
+                  <span>Settlement Currency</span>
+                  <span>Settled in USD</span>
                 </div>
               </div>
             </div>
           </aside>
         </section>
 
-        {/* EDITORIAL DOSSIER, LIVE BID LEDGER & PROVENANCE */}
+        {/* EDITORIAL DOSSIER / VALUATION COMPS & LIVE BID LEDGER */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-6 border-t border-[var(--border-subtle)]">
-          {/* Left: Essay + Provenance + Condition */}
-          <div className="lg:col-span-7 space-y-12">
-            <div>
-              <div className="editorial-label text-[var(--accent-gold-ink)] mb-3">Catalogue Note</div>
-              <p className="font-serif text-2xl md:text-[26px] leading-relaxed text-[var(--text-primary)] font-normal">
-                {lot.description}
-              </p>
+          {/* Left: Essay + Provenance OR Explainable Valuation & Comps */}
+          <div className="lg:col-span-7 space-y-8">
+            <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.click();
+                  setDossierTab("dossier");
+                }}
+                className={`px-4 py-1.5 rounded-full text-[11px] font-mono uppercase tracking-[0.14em] border transition-colors ${
+                  dossierTab === "dossier"
+                    ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)]"
+                }`}
+              >
+                Catalogue &amp; Provenance
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.click();
+                  setDossierTab("valuation");
+                }}
+                className={`px-4 py-1.5 rounded-full text-[11px] font-mono uppercase tracking-[0.14em] border transition-colors ${
+                  dossierTab === "valuation"
+                    ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB] border-[var(--accent-gold)]"
+                    : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)]"
+                }`}
+              >
+                Valuation &amp; Comps
+              </button>
             </div>
 
-            <div className="space-y-5">
-              <div className="editorial-label text-[var(--accent-gold-ink)]">Provenance Timeline</div>
-              <div className="border-l border-[var(--border-gold)] pl-6 space-y-6">
-                {lot.provenance_events.map((ev) => (
-                  <div key={ev.id} className="relative">
-                    <span className="absolute -left-[29px] top-1.5 w-2.5 h-2.5 rounded-full bg-[var(--accent-bordeaux)] border border-[var(--accent-gold)]" />
-                    <div className="font-mono text-xs text-[var(--accent-gold-ink)]">{ev.year_label}</div>
-                    <div className="font-serif text-2xl text-[var(--text-primary)] mt-0.5">{ev.title}</div>
-                    <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)] mt-0.5">
-                      {ev.location}
-                    </div>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1.5 leading-relaxed">{ev.details}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="rounded-sm border border-[var(--border-gold)] bg-[var(--bg-elevated)] p-6 space-y-3">
-              <div className="flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-[var(--accent-gold)] shrink-0 mt-0.5" />
+            {dossierTab === "valuation" ? (
+              <ValuationCompsPanel
+                lotId={lot.id}
+                currentPriceCents={lot.current_price_cents}
+                estimateLowCents={lot.estimate_low_cents}
+                estimateHighCents={lot.estimate_high_cents}
+              />
+            ) : (
+              <div className="space-y-12">
                 <div>
-                  <div className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--accent-gold-ink)]">
-                    {lot.condition_grade}
-                  </div>
-                  <div className="font-mono text-[11px] text-[var(--text-secondary)] mt-0.5">
-                    Certificate: {lot.authenticity_cert || "Archive Verification Pending"} · {lot.inspector_name}
+                  <div className="editorial-label text-[var(--accent-gold-ink)] mb-3">Catalogue Note</div>
+                  <p className="font-serif text-2xl md:text-[26px] leading-relaxed text-[var(--text-primary)] font-normal">
+                    {lot.description}
+                  </p>
+                </div>
+
+                <div className="space-y-5">
+                  <div className="editorial-label text-[var(--accent-gold-ink)]">Provenance Timeline</div>
+                  <div className="border-l border-[var(--border-gold)] pl-6 space-y-6">
+                    {lot.provenance_events.map((ev) => (
+                      <div key={ev.id} className="relative">
+                        <span className="absolute -left-[29px] top-1.5 w-2.5 h-2.5 rounded-full bg-[var(--accent-bordeaux)] border border-[var(--accent-gold)]" />
+                        <div className="font-mono text-xs text-[var(--accent-gold-ink)]">{ev.year_label}</div>
+                        <div className="font-serif text-2xl text-[var(--text-primary)] mt-0.5">{ev.title}</div>
+                        <div className="text-[11px] uppercase tracking-[0.14em] text-[var(--text-muted)] mt-0.5">
+                          {ev.location}
+                        </div>
+                        <p className="text-sm text-[var(--text-secondary)] mt-1.5 leading-relaxed">{ev.details}</p>
+                      </div>
+                    ))}
                   </div>
                 </div>
+
+                <div className="rounded-sm border border-[var(--border-gold)] bg-[var(--bg-elevated)] p-6 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <ShieldCheck className="w-5 h-5 text-[var(--accent-gold)] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--accent-gold-ink)]">
+                        {lot.condition_grade}
+                      </div>
+                      <div className="font-mono text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        Certificate: {lot.authenticity_cert || "Archive Verification Pending"} · {lot.inspector_name}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed pt-2 border-t border-[var(--border-subtle)]">
+                    {lot.condition_notes}
+                  </p>
+                </div>
               </div>
-              <p className="text-sm text-[var(--text-secondary)] leading-relaxed pt-2 border-t border-[var(--border-subtle)]">
-                {lot.condition_notes}
-              </p>
-            </div>
+            )}
           </div>
 
           {/* Right: Live Bid Ledger */}
@@ -950,13 +1317,11 @@ export function LotDetailPage() {
             >
               {lot.images.map((img) => (
                 <figure key={img.id} className="space-y-2.5">
-                  <div className="overflow-hidden rounded-sm border border-[var(--border-subtle)] bg-obsidian">
-                    <img
-                      src={img.url}
-                      alt={img.alt_text || lot.title}
-                      className="w-full h-auto max-h-[560px] object-cover"
-                    />
-                  </div>
+                  <MacroLoupe
+                    src={img.url}
+                    alt={img.alt_text || lot.title}
+                    className="w-full h-auto max-h-[560px] object-cover"
+                  />
                   {img.alt_text && (
                     <figcaption className="text-xs font-mono text-[var(--text-muted)]">
                       Fig. — {img.alt_text}
@@ -999,6 +1364,23 @@ export function LotDetailPage() {
           </footer>
         )}
       </article>
+
+      <Modal
+        open={modelModalOpen}
+        onClose={() => setModelModalOpen(false)}
+        title={`3D Showcase Asset · ${lot.lot_number}`}
+        subtitle={lot.title}
+      >
+        <ModelUploadPanel
+          lotId={lot.id}
+          lotNumber={lot.lot_number}
+          modelUrl={lot.model_url}
+          onUpdated={(nextUrl) => {
+            setLot({ ...lot, model_url: nextUrl });
+            setModelModalOpen(false);
+          }}
+        />
+      </Modal>
     </div>
   );
 }

@@ -16,6 +16,20 @@ export function StatusPill({ status }: { status: LotStatus }) {
       </span>
     );
   }
+  if (status === "sold") {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-[0.14em] bg-[var(--accent-gold)]/18 text-[var(--accent-gold-ink)] border border-[var(--accent-gold)]/55">
+        Sold · Settled
+      </span>
+    );
+  }
+  if (status === "passed") {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-[0.14em] bg-[var(--bg-subtle)] text-[var(--accent-bordeaux)] border border-[var(--accent-bordeaux)]/35">
+        Passed · Treaty
+      </span>
+    );
+  }
   if (status === "closed") {
     return (
       <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-medium uppercase tracking-[0.14em] bg-[var(--bg-subtle)] text-[var(--text-muted)] border border-[var(--border-subtle)]">

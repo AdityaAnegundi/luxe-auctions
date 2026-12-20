@@ -1,7 +1,9 @@
-import { ArrowRight, Clock, MapPin, X } from "lucide-react";
+import { ArrowRight, Check, Clock, MapPin, Plus, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { LotSummary } from "../../lib/types";
-import { formatCountdown, formatUsd } from "../../lib/format";
+import { formatCountdown } from "../../lib/format";
+import { useCompare } from "../../context/CompareContext";
+import { useCurrency } from "../../context/CurrencyContext";
 import { useCountdown } from "../../hooks/useCountdown";
 import { audioEngine } from "../../lib/audioEngine";
 import { ReserveBadge, StatusPill } from "../catalog/StatusPill";
@@ -35,6 +37,9 @@ export function LotPreviewCard({
 }: LotPreviewCardProps) {
   const targetIso = lot.status === "upcoming" ? lot.starts_at : lot.ends_at;
   const remainingMs = useCountdown(targetIso, serverOffsetMs, 500);
+  const { formatMoney, currency } = useCurrency();
+  const { isComparing, toggleCompare } = useCompare();
+  const compared = isComparing(lot.id);
   const priceCents = lot.bid_count > 0 ? lot.current_price_cents : lot.starting_price_cents;
   const isUrgent = lot.status === "live" && remainingMs > 0 && remainingMs <= 15 * 60 * 1000;
 
@@ -131,23 +136,40 @@ export function LotPreviewCard({
                   : "Opening Bid"}
             </div>
             <div className="font-mono text-lg font-medium tabular-nums text-[var(--text-primary)] leading-tight mt-0.5">
-              {formatUsd(priceCents)}
+              {formatMoney(priceCents)}
             </div>
+            {currency !== "USD" && (
+              <div className="text-[9px] font-mono text-[var(--text-muted)]">Settled in USD</div>
+            )}
           </div>
           <ReserveBadge status={lot.reserve_status} />
         </div>
 
-        <Link
-          to={`/lots/${lot.id}`}
-          onClick={() => {
-            audioEngine.lotSwitch();
-            onInspect(lot);
-          }}
-          className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-sm bg-[var(--accent-bordeaux)] hover:bg-[var(--accent-bordeaux-hover)] text-[#F6F2EB] text-[10.5px] font-medium uppercase tracking-[0.15em] border border-[var(--accent-gold)]/55 transition-colors"
-        >
-          <span>Inspect Lot &amp; 3D Vitrine</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            to={`/lots/${lot.id}`}
+            onClick={() => {
+              audioEngine.lotSwitch();
+              onInspect(lot);
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-sm bg-[var(--accent-bordeaux)] hover:bg-[var(--accent-bordeaux-hover)] text-[#F6F2EB] text-[10.5px] font-medium uppercase tracking-[0.15em] border border-[var(--accent-gold)]/55 transition-colors"
+          >
+            <span>Inspect Lot &amp; 3D Vitrine</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+          <button
+            type="button"
+            onClick={() => toggleCompare(lot)}
+            title={compared ? "Remove from comparison" : "Compare side-by-side"}
+            className={`px-2.5 py-2.5 rounded-sm border text-[10.5px] font-mono uppercase transition-colors ${
+              compared
+                ? "bg-[var(--accent-gold)] border-[var(--accent-gold)] text-[#141416]"
+                : "border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[var(--text-secondary)]"
+            }`}
+          >
+            {compared ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+          </button>
+        </div>
       </div>
     </div>
   );

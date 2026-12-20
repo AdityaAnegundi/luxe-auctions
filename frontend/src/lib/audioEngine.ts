@@ -21,8 +21,9 @@ class LuxeAudioEngine {
   private volume: number;
 
   constructor() {
-    this.muted = localStorage.getItem(STORAGE_MUTED) === "true";
-    const storedVol = Number(localStorage.getItem(STORAGE_VOLUME));
+    const store = typeof window !== "undefined" && window.localStorage ? window.localStorage : null;
+    this.muted = store ? store.getItem(STORAGE_MUTED) === "true" : false;
+    const storedVol = store ? Number(store.getItem(STORAGE_VOLUME)) : 0.45;
     this.volume = Number.isFinite(storedVol) && storedVol >= 0 && storedVol <= 1 ? storedVol : 0.45;
   }
 
@@ -36,7 +37,9 @@ class LuxeAudioEngine {
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
-    localStorage.setItem(STORAGE_MUTED, String(muted));
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(STORAGE_MUTED, String(muted));
+    }
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
     }
@@ -44,7 +47,9 @@ class LuxeAudioEngine {
 
   public setVolume(volume: number): void {
     this.volume = Math.min(1, Math.max(0, volume));
-    localStorage.setItem(STORAGE_VOLUME, String(this.volume));
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(STORAGE_VOLUME, String(this.volume));
+    }
     if (this.masterGain && this.ctx && !this.muted) {
       this.masterGain.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
     }
@@ -400,6 +405,49 @@ class LuxeAudioEngine {
         osc.start(t);
         osc.stop(t + 1.15);
       });
+    }
+  }
+
+  /** Saleroom bell & escalating cadence cues for Evening Sale auctioneer calls. */
+  public auctioneerCall(
+    stage: "on_the_block" | "going_once" | "going_twice" | "fair_warning" | "hammer_down" | "passed"
+  ): void {
+    if (stage === "hammer_down") {
+      this.gavelClose(true);
+      return;
+    }
+    const r = this.ready();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+
+    const chime = (freqs: number[], step = 0.09, duration = 0.65, peak = 0.085) => {
+      freqs.forEach((freq, idx) => {
+        const t = now + idx * step;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(peak, t + 0.014);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(t);
+        osc.stop(t + duration + 0.04);
+      });
+    };
+
+    if (stage === "on_the_block") {
+      chime([587.33, 880.0], 0.06, 0.5, 0.07);
+    } else if (stage === "going_once") {
+      chime([440.0, 659.25], 0.1, 0.6, 0.085);
+    } else if (stage === "going_twice") {
+      chime([493.88, 659.25, 783.99], 0.085, 0.65, 0.095);
+    } else if (stage === "fair_warning") {
+      chime([587.33, 739.99, 880.0, 1174.66], 0.07, 0.85, 0.1);
+    } else if (stage === "passed") {
+      chime([392.0, 293.66], 0.12, 0.6, 0.075);
     }
   }
 }

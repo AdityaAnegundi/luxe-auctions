@@ -1,0 +1,276 @@
+{
+  "info": {
+    "name": "LuxeAuctions API v2.0",
+    "description": "Ready-to-import Postman collection covering Auth, MFA, Lots, 3D .GLB & Spatial Annotations, Bidding, Proxy, Valuation & Comps, Live Evening Sale, Private Treaty, Escrow, Certificates, Webhooks, Audit Hash-Chain Verify, Admin DB, and Telemetry.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://127.0.0.1:8000" },
+    { "key": "token", "value": "" },
+    { "key": "lotId", "value": "" },
+    { "key": "offerId", "value": "" },
+    { "key": "certHash", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Auth & MFA",
+      "item": [
+        {
+          "name": "Login (Demo Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"admin@luxeauctions.com\",\"password\":\"LuxeDemo2026!\"}" },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        },
+        {
+          "name": "MFA Setup (RFC-6238)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/mfa/setup"
+          }
+        },
+        {
+          "name": "MFA Verify & Enable",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"code\":\"123456\"}" },
+            "url": "{{baseUrl}}/api/v1/auth/mfa/verify"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lots, Valuation & Bidding",
+      "item": [
+        { "name": "List Lots (Location Filtered)", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/lots?page_size=24" } },
+        { "name": "Get Lot Detail", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/lots/{{lotId}}" } },
+        { "name": "Get Explainable Valuation & Comps", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/valuation" } },
+        {
+          "name": "Place Direct Bid",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "postman-bid-001" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"amount_cents\":16000000,\"is_proxy\":false}" },
+            "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/bids"
+          }
+        },
+        {
+          "name": "Set Proxy Max Bid",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"amount_cents\":18500000,\"is_proxy\":true}" },
+            "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/bids"
+          }
+        },
+        {
+          "name": "Start Saleroom Simulator",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"action\":\"start\",\"intensity\":\"competitive\"}" },
+            "url": "{{baseUrl}}/api/lots/{{lotId}}/simulate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3D .GLB & Spatial Annotations",
+      "item": [
+        {
+          "name": "Upload Custom .GLB Model",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "body": {
+              "mode": "formdata",
+              "formdata": [{ "key": "file", "type": "file", "src": "" }]
+            },
+            "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/model"
+          }
+        },
+        {
+          "name": "Reset Lot 3D Model to Procedural",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/model"
+          }
+        },
+        {
+          "name": "Save Spatial Callout Pins",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"annotations\":[{\"id\":\"pin-1\",\"label\":\"Enamel Dial\",\"detail\":\"Kiln-fired Geneva enamel dial\",\"part\":\"raycast\",\"position\":[0.15,0.42,0.28]}]}"
+            },
+            "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/annotations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Live Evening Sale Stage",
+      "item": [
+        { "name": "Get Evening Sale State", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/evening-sale/state" } },
+        {
+          "name": "Start Evening Sale (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"title\":\"Geneva Autumn Evening Sale\"}" },
+            "url": "{{baseUrl}}/api/v1/evening-sale/start"
+          }
+        },
+        {
+          "name": "Issue Stage Call (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"call_stage\":\"going_once\"}" },
+            "url": "{{baseUrl}}/api/v1/evening-sale/call"
+          }
+        },
+        {
+          "name": "Advance to Next Lot (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/evening-sale/next-lot"
+          }
+        },
+        {
+          "name": "Stop Evening Sale (Admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/evening-sale/stop"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Private Treaty Desk",
+      "item": [
+        {
+          "name": "List My / Consigned Private Offers",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/private-offers"
+          }
+        },
+        {
+          "name": "Submit Private Offer on Passed Lot",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"offer_cents\":18000000,\"note\":\"Immediate wire settlement ready\"}" },
+            "url": "{{baseUrl}}/api/v1/lots/{{lotId}}/private-offers"
+          }
+        },
+        {
+          "name": "Counter Private Offer (Consignor / Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"counter_cents\":19500000,\"note\":\"Consignor minimum private clearance\"}" },
+            "url": "{{baseUrl}}/api/v1/private-offers/{{offerId}}/counter"
+          }
+        },
+        {
+          "name": "Accept / Reject / Withdraw Offer",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"action\":\"accept\"}" },
+            "url": "{{baseUrl}}/api/v1/private-offers/{{offerId}}/respond"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Escrow & Certificates",
+      "item": [
+        {
+          "name": "Get Collector Wallet & Ledger",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/v1/dashboard/wallet" }
+        },
+        { "name": "Verify SHA-256 Certificate", "request": { "method": "GET", "url": "{{baseUrl}}/api/certificates/{{certHash}}" } },
+        { "name": "Download Certificate PDF", "request": { "method": "GET", "url": "{{baseUrl}}/api/certificates/{{certHash}}/pdf" } }
+      ]
+    },
+    {
+      "name": "Webhooks, Audit Hash-Chain, Admin DB & Metrics",
+      "item": [
+        {
+          "name": "Verify SHA-256 Audit Hash-Chain (Admin)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/admin/audit/verify"
+          }
+        },
+        { "name": "List Webhooks", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/admin/webhooks" } },
+        {
+          "name": "Create Webhook Endpoint",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Compliance Sink\",\"url\":\"https://example.com/hook\",\"events\":[\"bid.placed\",\"lot.closed\",\"risk.flagged\"]}" },
+            "url": "{{baseUrl}}/api/admin/webhooks"
+          }
+        },
+        { "name": "List Webhook Deliveries", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/admin/webhooks/deliveries" } },
+        { "name": "Database Explorer Tables", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }], "url": "{{baseUrl}}/api/admin/db/tables" } },
+        { "name": "Prometheus Metrics", "request": { "method": "GET", "url": "{{baseUrl}}/metrics" } },
+        { "name": "Health Check", "request": { "method": "GET", "url": "{{baseUrl}}/healthz" } }
+      ]
+    }
+  ]
+}

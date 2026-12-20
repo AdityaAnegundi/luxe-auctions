@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
+  Check,
   Compass,
   Database,
   Globe2,
   LayoutGrid,
   Moon,
   Play,
+  Plus,
+  Scale,
   Search,
   ShieldAlert,
   Sun,
@@ -22,6 +25,7 @@ import { loadMapState, saveMapState } from "../../lib/locations";
 import { formatUsd } from "../../lib/format";
 import type { CatalogListResponse, DemoAccount, LotSummary } from "../../lib/types";
 import { useAuth } from "../../context/AuthContext";
+import { useCompare } from "../../context/CompareContext";
 import { useTheme } from "../../context/ThemeContext";
 import { useAudio } from "../../context/AudioContext";
 import { useToast } from "../../context/ToastContext";
@@ -31,6 +35,7 @@ interface CommandItem {
   group: string;
   label: string;
   hint?: string;
+  lot?: LotSummary;
   icon: React.ComponentType<{ className?: string }>;
   onSelect: () => void | Promise<void>;
 }
@@ -50,6 +55,7 @@ export function CommandPalette() {
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
+  const { items: compareItems, isComparing, toggleCompare, setDrawerOpen: setCompareDrawerOpen } = useCompare();
   const { theme, toggleTheme } = useTheme();
   const { muted, toggleMute } = useAudio();
   const { pushToast } = useToast();
@@ -122,6 +128,14 @@ export function CommandPalette() {
         },
       },
       {
+        id: "nav-evening-sale",
+        group: "Views",
+        label: "Live Evening Sale Stage",
+        hint: "Auctioneer rostrum & live stage calls",
+        icon: Compass,
+        onSelect: () => navigate("/evening-sale"),
+      },
+      {
         id: "nav-catalog",
         group: "Views",
         label: "Curated Auction Catalog",
@@ -134,6 +148,14 @@ export function CommandPalette() {
         label: "Collector Wallet & Double-Entry Ledger",
         icon: Wallet,
         onSelect: () => navigate("/dashboard?tab=wallet"),
+      },
+      {
+        id: "nav-compare",
+        group: "Views",
+        label: `Side-by-Side Lot Comparison (${compareItems.length}/3)`,
+        hint: "Compare queued bids, estimates & valuation confidence",
+        icon: Scale,
+        onSelect: () => setCompareDrawerOpen(true),
       },
       {
         id: "nav-admin-db",
@@ -213,6 +235,7 @@ export function CommandPalette() {
         group: "Lots",
         label: `${lot.lot_number} — ${lot.title}`,
         hint: `${lot.vault_location} · ${formatUsd(lot.bid_count > 0 ? lot.current_price_cents : lot.starting_price_cents)}`,
+        lot,
         icon: Compass,
         onSelect: () => {
           audioEngine.lotSwitch();
@@ -231,7 +254,21 @@ export function CommandPalette() {
           (i.hint && i.hint.toLowerCase().includes(q)),
       )
       .slice(0, 20);
-  }, [lots, demoAccounts, query, theme, muted, currentLotId, navigate, login, toggleTheme, toggleMute, pushToast]);
+  }, [
+    lots,
+    demoAccounts,
+    query,
+    theme,
+    muted,
+    currentLotId,
+    compareItems.length,
+    setCompareDrawerOpen,
+    navigate,
+    login,
+    toggleTheme,
+    toggleMute,
+    pushToast,
+  ]);
 
   const runItem = (item: CommandItem) => {
     audioEngine.click();
@@ -287,17 +324,20 @@ export function CommandPalette() {
             items.map((item, idx) => {
               const Icon = item.icon;
               const selected = idx === activeIdx;
+              const compared = item.lot ? isComparing(item.lot.id) : false;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
                   onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => runItem(item)}
-                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left text-xs transition-colors ${
+                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-xs transition-colors ${
                     selected ? "bg-[var(--accent-bordeaux)] text-[#F6F2EB]" : "text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => runItem(item)}
+                    className="flex-1 flex items-center gap-3 min-w-0 text-left"
+                  >
                     <Icon className={`w-4 h-4 shrink-0 ${selected ? "text-[#DFC89B]" : "text-[var(--accent-gold)]"}`} />
                     <div className="min-w-0">
                       <div className="truncate font-medium">{item.label}</div>
@@ -307,15 +347,36 @@ export function CommandPalette() {
                         </div>
                       )}
                     </div>
+                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {item.lot && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (item.lot) toggleCompare(item.lot);
+                        }}
+                        title={compared ? "Remove from side-by-side comparison" : "Add to side-by-side comparison"}
+                        className={`w-6 h-6 rounded-full flex items-center justify-center border transition-colors ${
+                          compared
+                            ? "bg-[var(--accent-gold)] border-[var(--accent-gold)] text-[#141416]"
+                            : selected
+                              ? "border-[#DFC89B]/50 text-[#F6F2EB] hover:border-[#DFC89B]"
+                              : "border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-gold)]"
+                        }`}
+                      >
+                        {compared ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                      </button>
+                    )}
+                    <span
+                      className={`font-mono text-[9px] uppercase tracking-wider ${
+                        selected ? "text-[#DFC89B]" : "text-[var(--text-muted)]"
+                      }`}
+                    >
+                      {item.group}
+                    </span>
                   </div>
-                  <span
-                    className={`font-mono text-[9px] uppercase tracking-wider shrink-0 ${
-                      selected ? "text-[#DFC89B]" : "text-[var(--text-muted)]"
-                    }`}
-                  >
-                    {item.group}
-                  </span>
-                </button>
+                </div>
               );
             })
           )}

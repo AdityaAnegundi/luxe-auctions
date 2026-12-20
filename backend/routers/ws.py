@@ -112,6 +112,21 @@ async def catalog_ws(websocket: WebSocket) -> None:
         await ws_manager.disconnect_catalog(websocket)
 
 
+@router.websocket("/ws/evening-sale")
+async def evening_sale_ws(websocket: WebSocket) -> None:
+    await ws_manager.connect_evening_sale(websocket)
+    try:
+        await websocket.send_text(json.dumps(make_envelope("connected", {"stream": "evening-sale"})))
+        while True:
+            raw = await websocket.receive_text()
+            if "ping" in raw.lower():
+                await websocket.send_text(json.dumps(make_envelope("pong", {})))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await ws_manager.disconnect_evening_sale(websocket)
+
+
 @router.websocket("/ws/user")
 async def user_notifications_ws(
     websocket: WebSocket,

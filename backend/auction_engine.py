@@ -1,6 +1,7 @@
 """Atomic auction engine: locking, proxy bidding, anti-sniping soft close, and closeout."""
 
 import asyncio
+import json
 import logging
 import random
 import uuid
@@ -12,7 +13,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.audit import build_audit_log
+from backend.audit import record_audit_log
 from backend.certificates import issue_certificate_for_lot
 from backend.config import get_settings
 from backend.database import get_session_factory, immediate_write_mode, utc_now
@@ -30,9 +31,10 @@ from backend.increments import (
     format_usd_cents,
     get_increment_cents,
 )
-from backend.models import Bid, EscrowInvoice, Lot, Notification, ProxyBid, User
+from backend.models import Bid, EscrowInvoice, EveningSaleSession, Lot, Notification, ProxyBid, User
 from backend.observability import telemetry
 from backend.risk_engine import evaluate_bid_risk
+from backend.webhooks import schedule_webhook_event
 from backend.ws_manager import ws_manager
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,7 @@ class BidResult:
     outbid_user_id: Optional[str] = None
     outbid_notification: Optional[Dict[str, Any]] = None
     idempotent_replay: bool = False
+    evening_sale_event: Optional[Dict[str, Any]] = None
 
 
 def reserve_status_label(lot: Lot) -> str:
@@ -656,26 +659,51 @@ async def _place_bid_once(
                     "created_at": notif.created_at.isoformat(),
                 }
 
-            # 9. Audit trail
+            # 9. Audit trail (chained SHA-256)
             audit_action = "bid.soft_close_extended" if extended else ("proxy.updated" if outcome == "proxy_updated" else "bid.placed")
-            session.add(
-                build_audit_log(
-                    action=audit_action,
-                    entity_type="lot",
-                    entity_id=lot_id,
-                    actor_id=bidder.id,
-                    ip_address=ip_address,
-                    metadata={
-                        "lot_number": lot.lot_number,
-                        "outcome": outcome,
-                        "is_proxy": is_proxy,
-                        "requested_amount_cents": amount_cents if not is_proxy else None,
-                        "current_price_cents": new_price,
-                        "extended": extended,
-                        "new_ends_at": new_ends_at.isoformat() if new_ends_at else None,
-                    },
-                )
+            await record_audit_log(
+                session,
+                action=audit_action,
+                entity_type="lot",
+                entity_id=lot_id,
+                actor_id=bidder.id,
+                ip_address=ip_address,
+                metadata={
+                    "lot_number": lot.lot_number,
+                    "outcome": outcome,
+                    "is_proxy": is_proxy,
+                    "requested_amount_cents": amount_cents if not is_proxy else None,
+                    "current_price_cents": new_price,
+                    "extended": extended,
+                    "new_ends_at": new_ends_at.isoformat() if new_ends_at else None,
+                },
             )
+
+            # 10. If a live Evening Sale targets this lot, reset going/fair-warning to on_the_block & emit stage paddle flash
+            evening_sale_event: Optional[Dict[str, Any]] = None
+            if outcome != "proxy_updated":
+                active_sale = await session.scalar(
+                    select(EveningSaleSession).where(EveningSaleSession.status == "live").limit(1)
+                )
+                if active_sale is not None:
+                    try:
+                        queue = json.loads(active_sale.lot_queue_json or "[]")
+                    except ValueError:
+                        queue = []
+                    if 0 <= active_sale.current_index < len(queue) and queue[active_sale.current_index] == lot_id:
+                        if active_sale.call_stage in ("going_once", "going_twice", "fair_warning"):
+                            active_sale.call_stage = "on_the_block"
+                            active_sale.updated_at = now
+                        evening_sale_event = {
+                            "session_id": active_sale.id,
+                            "lot_id": lot_id,
+                            "lot_number": lot.lot_number,
+                            "paddle_handle": new_leader_handle,
+                            "current_price_cents": new_price,
+                            "bid_count": new_bid_count,
+                            "call_stage": active_sale.call_stage,
+                            "extended": extended,
+                        }
 
             try:
                 await session.commit()
@@ -719,6 +747,7 @@ async def _place_bid_once(
                 emitted_bids=emitted_public,
                 outbid_user_id=outbid_user_id,
                 outbid_notification=outbid_notif_payload,
+                evening_sale_event=evening_sale_event,
             )
 
 
@@ -759,8 +788,10 @@ async def place_bid(
                     "latest_bid": res.emitted_bids[-1] if res.emitted_bids else None,
                 }
                 await ws_manager.broadcast_lot(lot_id, "bid_placed", ws_payload)
+                schedule_webhook_event("bid.placed", {"lot_id": lot_id, **ws_payload})
                 if res.extended:
                     await ws_manager.broadcast_lot(lot_id, "lot_extended", ws_payload)
+                    schedule_webhook_event("lot.extended", {"lot_id": lot_id, **ws_payload})
                 await ws_manager.broadcast_catalog("bid_placed", ws_payload, lot_id=lot_id)
 
                 if res.outbid_user_id and res.outbid_notification:
@@ -768,6 +799,12 @@ async def place_bid(
                         res.outbid_user_id,
                         "outbid",
                         res.outbid_notification,
+                        lot_id=lot_id,
+                    )
+                if res.evening_sale_event is not None:
+                    await ws_manager.broadcast_evening_sale(
+                        "paddle_raised",
+                        {**res.evening_sale_event, **ws_payload},
                         lot_id=lot_id,
                     )
             return res
@@ -794,6 +831,8 @@ async def close_lot(
     actor_id: Optional[str] = None,
     reason: str = "scheduled_close",
     ip_address: Optional[str] = None,
+    force_passed: bool = False,
+    unsold_status: str = "closed",
 ) -> Optional[Dict[str, Any]]:
     """Atomically close a live lot, issue escrow invoice if sold, notify winner, and broadcast."""
     settings = get_settings()
@@ -809,7 +848,8 @@ async def close_lot(
                 return None
 
             expected_version = lot.version
-            sold = bool(lot.high_bidder_id and lot.bid_count > 0 and lot.reserve_met)
+            sold = False if force_passed else bool(lot.high_bidder_id and lot.bid_count > 0 and lot.reserve_met)
+            target_status = "closed" if sold else unsold_status
             winner_id = lot.high_bidder_id if sold else None
             winning_bid_id: Optional[str] = None
             winner_handle: Optional[str] = None
@@ -832,7 +872,7 @@ async def close_lot(
                 update(Lot)
                 .where(Lot.id == lot_id, Lot.version == expected_version, Lot.status == "live")
                 .values(
-                    status="closed",
+                    status=target_status,
                     closed_at=now,
                     winner_id=winner_id,
                     winning_bid_id=winning_bid_id,
@@ -923,28 +963,28 @@ async def close_lot(
                     now=now,
                 )
 
-            session.add(
-                build_audit_log(
-                    action="lot.closed",
-                    entity_type="lot",
-                    entity_id=lot_id,
-                    actor_id=actor_id,
-                    ip_address=ip_address,
-                    metadata={
-                        "lot_number": lot.lot_number,
-                        "reason": reason,
-                        "sold": sold,
-                        "winner_handle": winner_handle,
-                        "final_price_cents": lot.current_price_cents,
-                        "invoice_number": invoice_number,
-                        "cert_hash": cert_hash,
-                    },
-                )
+            await record_audit_log(
+                session,
+                action="lot.closed",
+                entity_type="lot",
+                entity_id=lot_id,
+                actor_id=actor_id,
+                ip_address=ip_address,
+                metadata={
+                    "lot_number": lot.lot_number,
+                    "reason": reason,
+                    "sold": sold,
+                    "status": target_status,
+                    "winner_handle": winner_handle,
+                    "final_price_cents": lot.current_price_cents,
+                    "invoice_number": invoice_number,
+                    "cert_hash": cert_hash,
+                },
             )
             await session.commit()
 
             broadcast_payload = {
-                "status": "closed",
+                "status": target_status,
                 "sold": sold,
                 "winner_handle": winner_handle,
                 "current_price_cents": lot.current_price_cents,
@@ -957,6 +997,7 @@ async def close_lot(
     if broadcast_payload is not None:
         await ws_manager.broadcast_lot(lot_id, "lot_closed", broadcast_payload)
         await ws_manager.broadcast_catalog("lot_closed", broadcast_payload, lot_id=lot_id)
+        schedule_webhook_event("lot.closed", {"lot_id": lot_id, **broadcast_payload})
     if winner_event is not None:
         await ws_manager.send_user_event(winner_event[0], "won", winner_event[1], lot_id=lot_id)
     return broadcast_payload
@@ -984,14 +1025,13 @@ async def activate_lot_if_due(lot_id: str) -> bool:
             if upd.rowcount != 1:
                 await session.rollback()
                 return False
-            session.add(
-                build_audit_log(
-                    action="lot.started",
-                    entity_type="lot",
-                    entity_id=lot_id,
-                    actor_id=None,
-                    metadata={"lot_number": lot.lot_number},
-                )
+            await record_audit_log(
+                session,
+                action="lot.started",
+                entity_type="lot",
+                entity_id=lot_id,
+                actor_id=None,
+                metadata={"lot_number": lot.lot_number},
             )
             await session.commit()
             payload = {

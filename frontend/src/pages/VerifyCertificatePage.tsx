@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Download, ShieldAlert, ShieldCheck } from "lucide-react";
-import { apiRequest } from "../lib/api";
+import { apiRequest, buildApiUrl } from "../lib/api";
 import { FULFILLMENT_STAGES, formatUsd } from "../lib/format";
 import type { CertificateVerification } from "../lib/types";
 import { audioEngine } from "../lib/audioEngine";
@@ -62,7 +62,7 @@ export function VerifyCertificatePage() {
         </Link>
 
         <a
-          href={`/api/certificates/${data.cert_hash}/pdf`}
+          href={buildApiUrl(`/api/certificates/${data.cert_hash}/pdf`)}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => audioEngine.click()}

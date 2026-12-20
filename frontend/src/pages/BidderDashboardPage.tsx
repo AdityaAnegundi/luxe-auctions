@@ -5,13 +5,16 @@ import {
   CheckCircle2,
   Download,
   FileText,
+  Handshake,
   Heart,
   Printer,
   ShieldCheck,
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import { apiRequest, ApiError } from "../lib/api";
+import { MfaSecurityCard } from "../components/security/MfaSecurityCard";
+import { PrivateTreatyDesk } from "../components/treaty/PrivateTreatyDesk";
+import { apiRequest, ApiError, buildApiUrl } from "../lib/api";
 import {
   FULFILLMENT_STAGES,
   formatRelativeTime,
@@ -31,7 +34,7 @@ import { LotCard } from "../components/catalog/LotCard";
 import { Modal } from "../components/ui/Modal";
 import { audioEngine } from "../lib/audioEngine";
 
-type DashTab = "bids" | "watchlist" | "wallet" | "alerts" | "invoices";
+type DashTab = "bids" | "treaty" | "watchlist" | "wallet" | "alerts" | "invoices" | "security";
 
 export function BidderDashboardPage() {
   const [params, setParams] = useSearchParams();
@@ -52,7 +55,7 @@ export function BidderDashboardPage() {
 
   useEffect(() => {
     const t = params.get("tab") as DashTab | null;
-    if (t && ["bids", "watchlist", "wallet", "alerts", "invoices"].includes(t)) {
+    if (t && ["bids", "treaty", "watchlist", "wallet", "alerts", "invoices", "security"].includes(t)) {
       setTab(t);
     }
   }, [params]);
@@ -197,10 +200,12 @@ export function BidderDashboardPage() {
       <div className="flex items-center gap-6 border-b border-[var(--border-subtle)] overflow-x-auto">
         {([
           { id: "bids", label: `Active Bids (${bids.length})`, icon: TrendingUp },
+          { id: "treaty", label: "Private Treaty", icon: Handshake },
           { id: "wallet", label: "Wallet & Ledger", icon: Wallet },
           { id: "watchlist", label: `Watchlist (${watchlist.length})`, icon: Heart },
           { id: "alerts", label: `Alerts${unreadCount ? ` (${unreadCount})` : ""}`, icon: Bell },
           { id: "invoices", label: `Won & Escrow (${invoices.length})`, icon: FileText },
+          { id: "security", label: "Security / MFA", icon: ShieldCheck },
         ] as const).map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
@@ -503,7 +508,7 @@ export function BidderDashboardPage() {
                           )}
                           {inv.cert_hash && (
                             <a
-                              href={`/api/certificates/${inv.cert_hash}/pdf`}
+                              href={buildApiUrl(`/api/certificates/${inv.cert_hash}/pdf`)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-[10px] font-mono uppercase"
@@ -554,6 +559,8 @@ export function BidderDashboardPage() {
               )}
             </div>
           )}
+          {tab === "treaty" && <PrivateTreatyDesk onSettled={loadAll} />}
+          {tab === "security" && <MfaSecurityCard />}
         </>
       )}
 
@@ -620,7 +627,7 @@ export function BidderDashboardPage() {
             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               {selectedInvoice.cert_hash && (
                 <a
-                  href={`/api/certificates/${selectedInvoice.cert_hash}/pdf`}
+                  href={buildApiUrl(`/api/certificates/${selectedInvoice.cert_hash}/pdf`)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[var(--border-gold)] text-[var(--accent-gold-ink)] text-xs uppercase tracking-wider"

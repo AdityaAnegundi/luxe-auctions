@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 from sqlalchemy import delete, select
 
-from backend.audit import build_audit_log
+from backend.audit import record_audit_log
 from backend.certificates import issue_certificate_for_lot
 from backend.config import get_settings
 from backend.database import dispose_engine, get_session_factory, init_schema, utc_now
@@ -27,17 +27,22 @@ from backend.models import (
     AuditLog,
     Bid,
     Certificate,
+    ComparableSale,
     EscrowInvoice,
+    EveningSaleSession,
     LedgerEntry,
     Lot,
     LotImage,
     Notification,
+    PrivateOffer,
     ProvenanceEvent,
     ProxyBid,
     RefreshToken,
     RiskAlert,
     User,
     WatchlistItem,
+    WebhookDelivery,
+    WebhookEndpoint,
 )
 from backend.routers.auth import DEMO_DIRECTORY
 from backend.security import hash_password
@@ -442,7 +447,7 @@ def _build_lots_spec(now) -> List[Dict]:
             "maker": "Marguerite Delacroix (1932–2008)",
             "year_label": "1978",
             "category": "art",
-            "status": "closed",
+            "status": "passed",
             "is_featured": False,
             "condition_grade": "Fine / Unsold (Below Reserve)",
             "authenticity_cert": "MD-EST-78-112",
@@ -627,6 +632,44 @@ def _build_lots_spec(now) -> List[Dict]:
     ]
 
 
+def _build_comparables_spec() -> List[dict]:
+    """28 realistic historical auction comparables across all 4 specialist departments."""
+    return [
+        # ── HOROLOGY (watches) ──
+        {"category": "watches", "title": "Patek Philippe Ref. 5270P-001 Perpetual Calendar Chronograph", "house_name": "Phillips Geneva", "sale_year": 2024, "hammer_price_cents": 19_200_000, "condition_grade": "Museum Grade", "provenance_tier": "private", "reference_code": "GVA-5270P-24"},
+        {"category": "watches", "title": "Patek Philippe Ref. 5270G-014 Grand Complication", "house_name": "Christie's Geneva", "sale_year": 2023, "hammer_price_cents": 17_600_000, "condition_grade": "Unworn / Box & Papers", "provenance_tier": "estate", "reference_code": "CHR-5270G-23"},
+        {"category": "watches", "title": "Patek Philippe Ref. 5004P Split-Seconds Perpetual", "house_name": "Sotheby's Hong Kong", "sale_year": 2024, "hammer_price_cents": 23_400_000, "condition_grade": "Museum Archive", "provenance_tier": "museum", "reference_code": "HKG-5004P-24"},
+        {"category": "watches", "title": "Rolex Cosmograph Daytona Ref. 6239 'Paul Newman'", "house_name": "Phillips New York", "sale_year": 2024, "hammer_price_cents": 10_800_000, "condition_grade": "Well Preserved / Original Dial", "provenance_tier": "private", "reference_code": "NYC-6239-24"},
+        {"category": "watches", "title": "Rolex Daytona Ref. 6241 Pump-Pusher Paul Newman", "house_name": "Sotheby's Geneva", "sale_year": 2023, "hammer_price_cents": 9_400_000, "condition_grade": "Crisp Original Case", "provenance_tier": "estate", "reference_code": "GVA-6241-23"},
+        {"category": "watches", "title": "A. Lange & Söhne Datograph Perpetual Tourbillon Platinum", "house_name": "Phillips Geneva", "sale_year": 2024, "hammer_price_cents": 8_900_000, "condition_grade": "Mint / Sealed Papers", "provenance_tier": "private", "reference_code": "GVA-DATO-24"},
+        {"category": "watches", "title": "F.P. Journe Tourbillon Souverain Remontoir Rose Gold", "house_name": "Antiquorum Geneva", "sale_year": 2022, "hammer_price_cents": 7_950_000, "condition_grade": "Fine / Extract Included", "provenance_tier": "private", "reference_code": "ANT-FPJ-22"},
+        # ── COACHWORKS (collector_cars) ──
+        {"category": "collector_cars", "title": "1966 Ferrari 275 GTB/2 Long-Nose Scaglietti", "house_name": "RM Sotheby's Monterey", "sale_year": 2024, "hammer_price_cents": 188_000_000, "condition_grade": "Ferrari Classiche Certified", "provenance_tier": "museum", "reference_code": "MON-275L-24"},
+        {"category": "collector_cars", "title": "1965 Ferrari 275 GTB Alloy Body by Scaglietti", "house_name": "Gooding & Company Pebble Beach", "sale_year": 2023, "hammer_price_cents": 212_000_000, "condition_grade": "Concours Matching Numbers", "provenance_tier": "private", "reference_code": "PBH-275A-23"},
+        {"category": "collector_cars", "title": "1967 Ferrari 330 GTS Spyder Pininfarina", "house_name": "Bonhams Quail Lodge", "sale_year": 2024, "hammer_price_cents": 162_000_000, "condition_grade": "Restored / Red Book", "provenance_tier": "estate", "reference_code": "BON-330-24"},
+        {"category": "collector_cars", "title": "1956 Mercedes-Benz 300SL Gullwing Alloy Spec", "house_name": "RM Sotheby's Villa Erba", "sale_year": 2023, "hammer_price_cents": 96_000_000, "condition_grade": "Factory Matching Chassis", "provenance_tier": "museum", "reference_code": "ERB-300SL-23"},
+        {"category": "collector_cars", "title": "1955 Mercedes-Benz 300SL Coupe Rudge Wheels", "house_name": "Gooding & Company Amelia", "sale_year": 2024, "hammer_price_cents": 84_500_000, "condition_grade": "Concours Winner", "provenance_tier": "private", "reference_code": "AML-300SL-24"},
+        {"category": "collector_cars", "title": "1973 Porsche 911 Carrera RS 2.7 Touring", "house_name": "RM Sotheby's Paris", "sale_year": 2024, "hammer_price_cents": 68_000_000, "condition_grade": "Kardex Verified Original", "provenance_tier": "private", "reference_code": "PAR-27RS-24"},
+        {"category": "collector_cars", "title": "1973 Porsche 911 Carrera RS 2.7 Lightweight", "house_name": "Broad Arrow Monterey", "sale_year": 2022, "hammer_price_cents": 73_500_000, "condition_grade": "Rare Signal Yellow Spec", "provenance_tier": "estate", "reference_code": "MON-27LT-22"},
+        # ── FINE ART (fine_art) ──
+        {"category": "fine_art", "title": "Post-War Lyrical Abstraction Oil on Linen (210x165cm)", "house_name": "Sotheby's London", "sale_year": 2024, "hammer_price_cents": 52_000_000, "condition_grade": "Museum Exhibition Provenance", "provenance_tier": "museum", "reference_code": "LDN-ABST-24"},
+        {"category": "fine_art", "title": "Geometric Nocturne Oil & Pigment on Belgian Canvas", "house_name": "Christie's Paris", "sale_year": 2023, "hammer_price_cents": 47_500_000, "condition_grade": "Original Artist Strecher", "provenance_tier": "estate", "reference_code": "PAR-NOCT-23"},
+        {"category": "fine_art", "title": "Large-Scale Chiaroscuro Salon Study in Ultramarine", "house_name": "Phillips London", "sale_year": 2024, "hammer_price_cents": 56_000_000, "condition_grade": "Mint Archival Varnish", "provenance_tier": "private", "reference_code": "PHI-ULTR-24"},
+        {"category": "fine_art", "title": "Cast Bronze Architectural Form on Travertine Plinth", "house_name": "Christie's New York", "sale_year": 2024, "hammer_price_cents": 15_200_000, "condition_grade": "Foundry Patina Proof", "provenance_tier": "private", "reference_code": "NYC-BRNZ-24"},
+        {"category": "fine_art", "title": "Monolithic Balanced Bronze No. 4 (Unique Edition)", "house_name": "Sotheby's Tokyo", "sale_year": 2023, "hammer_price_cents": 14_100_000, "condition_grade": "Artist Estate Stamped", "provenance_tier": "estate", "reference_code": "TYO-MON4-23"},
+        {"category": "fine_art", "title": "Marguerite Delacroix: Salon Conservatory Study in Gouache", "house_name": "Artcurial Paris", "sale_year": 2023, "hammer_price_cents": 7_100_000, "condition_grade": "Fine on Arches Rag", "provenance_tier": "estate", "reference_code": "ART-DEL78-23"},
+        {"category": "fine_art", "title": "Marguerite Delacroix: Jardin d'Hiver Gold Leaf on Paper", "house_name": "Christie's Paris", "sale_year": 2021, "hammer_price_cents": 6_400_000, "condition_grade": "Clean Deckle Margins", "provenance_tier": "private", "reference_code": "CHR-DEL76-21"},
+        # ── HIGH JEWELRY (jewelry) ──
+        {"category": "jewelry", "title": "6.18ct Type IIa D-Flawless Emerald-Cut Diamond Ring", "house_name": "Christie's Geneva", "sale_year": 2024, "hammer_price_cents": 58_500_000, "condition_grade": "GIA Type IIa D-IF", "provenance_tier": "private", "reference_code": "GVA-DIIA-24"},
+        {"category": "jewelry", "title": "6.80ct Cartier Art Deco Emerald-Cut Platinum Solitaire", "house_name": "Sotheby's Geneva", "sale_year": 2023, "hammer_price_cents": 61_000_000, "condition_grade": "Period Setting / GIA D-VVS1", "provenance_tier": "royal", "reference_code": "GVA-CART-23"},
+        {"category": "jewelry", "title": "5.95ct Type IIa Internally Flawless Step-Cut Ring", "house_name": "Bonhams London", "sale_year": 2024, "hammer_price_cents": 49_800_000, "condition_grade": "GIA Certified", "provenance_tier": "private", "reference_code": "BON-IIAF-24"},
+        {"category": "jewelry", "title": "Van Cleef & Arpels Burmese Ruby & Diamond Necklace", "house_name": "Christie's Hong Kong", "sale_year": 2024, "hammer_price_cents": 33_800_000, "condition_grade": "SSEF Unheated Pigeon Blood", "provenance_tier": "royal", "reference_code": "HKG-RUBY-24"},
+        {"category": "jewelry", "title": "13.4ct Mogok Unheated Ruby Rivière in 18k Gold", "house_name": "Sotheby's Geneva", "sale_year": 2023, "hammer_price_cents": 31_200_000, "condition_grade": "Gübelin Certified", "provenance_tier": "estate", "reference_code": "GVA-MOGK-23"},
+        {"category": "jewelry", "title": "5.40ct Kashmir Sapphire & Diamond Art Deco Brooch", "house_name": "Phillips Geneva", "sale_year": 2024, "hammer_price_cents": 23_500_000, "condition_grade": "Gübelin Unheated Kashmir", "provenance_tier": "museum", "reference_code": "GVA-KASH-24"},
+        {"category": "jewelry", "title": "Boucheron 1930 Platinum Kashmir Sapphire Plaque Brooch", "house_name": "Christie's Paris", "sale_year": 2022, "hammer_price_cents": 21_400_000, "condition_grade": "Fitted Leather Box", "provenance_tier": "estate", "reference_code": "PAR-KASH-22"},
+    ]
+
+
 async def seed_database(reset: bool = False) -> None:
     settings = get_settings()
     await init_schema()
@@ -637,6 +680,11 @@ async def seed_database(reset: bool = False) -> None:
         if reset:
             for model in (
                 AuditLog,
+                PrivateOffer,
+                EveningSaleSession,
+                ComparableSale,
+                WebhookDelivery,
+                WebhookEndpoint,
                 RiskAlert,
                 Certificate,
                 LedgerEntry,
@@ -855,16 +903,67 @@ async def seed_database(reset: bool = False) -> None:
                     issued_at=lot.closed_at or now,
                 )
 
-            session.add(
-                build_audit_log(
-                    action="seed.lot_initialized",
-                    entity_type="lot",
-                    entity_id=lot.id,
-                    actor_id=users_by_key["admin"].id,
-                    metadata={"lot_number": lot.lot_number, "status": lot.status},
-                )
+            await record_audit_log(
+                session=session,
+                action="seed.lot_initialized",
+                entity_type="lot",
+                entity_id=lot.id,
+                actor_id=users_by_key["admin"].id,
+                metadata={"lot_number": lot.lot_number, "status": lot.status},
             )
             lots_by_number[spec["lot_number"]] = lot
+
+        # 2b. Seed historical auction comparable sales idempotently (28 rows)
+        existing_comps = await session.scalar(select(ComparableSale.id).limit(1))
+        if existing_comps is None:
+            for comp_spec in _build_comparables_spec():
+                session.add(ComparableSale(**comp_spec))
+            await session.flush()
+
+        # 2c. Seed sample Private Treaty offer on passed lot LA-2026-009
+        passed_lot = lots_by_number.get("LA-2026-009")
+        existing_offer = (
+            await session.scalar(
+                select(PrivateOffer.id).where(PrivateOffer.lot_id == passed_lot.id).limit(1)
+            )
+            if passed_lot is not None
+            else None
+        )
+        if passed_lot is not None and passed_lot.status == "passed" and existing_offer is None:
+            rival_user = users_by_key["rival"]
+            sample_offer_cents = 5_900_000
+            pt_offer = PrivateOffer(
+                lot_id=passed_lot.id,
+                buyer_id=rival_user.id,
+                offer_cents=sample_offer_cents,
+                status="pending",
+                note="Direct Geneva collector inquiry following evening session pass; willing to settle immediately.",
+                expires_at=now + timedelta(days=7),
+                created_at=now - timedelta(hours=3),
+                updated_at=now - timedelta(hours=3),
+            )
+            session.add(pt_offer)
+            await session.flush()
+            await record_bid_hold(
+                session,
+                user=rival_user,
+                lot_id=passed_lot.id,
+                lot_number=passed_lot.lot_number,
+                amount_cents=compute_bid_hold_cents(sample_offer_cents),
+                now=now,
+            )
+            await record_audit_log(
+                session=session,
+                action="private_offer.submitted",
+                entity_type="private_offer",
+                entity_id=pt_offer.id,
+                actor_id=rival_user.id,
+                metadata={
+                    "lot_id": passed_lot.id,
+                    "lot_number": passed_lot.lot_number,
+                    "offer_cents": sample_offer_cents,
+                },
+            )
 
         # 3. Seed demo bidder watchlist & notifications idempotently
         bidder = users_by_key["bidder"]

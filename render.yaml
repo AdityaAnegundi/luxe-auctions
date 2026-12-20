@@ -11,8 +11,8 @@ services:
     runtime: python
     plan: free
     rootDir: .
-    buildCommand: pip install -r backend/requirements.txt asyncpg && alembic -c backend/alembic.ini upgrade head
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r backend/requirements.txt asyncpg redis && mkdir -p backend/static/models backend/static/images/uploads
+    startCommand: alembic -c backend/alembic.ini upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /healthz
     envVars:
       - key: ENVIRONMENT
@@ -23,6 +23,8 @@ services:
         fromDatabase:
           name: luxe-auctions-db
           property: connectionString
+      - key: REDIS_URL
+        sync: false
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
@@ -31,3 +33,7 @@ services:
         value: "true"
       - key: COOKIE_SAMESITE
         value: none
+      - key: MAX_UPLOAD_BYTES
+        value: "5242880"
+      - key: MAX_GLB_UPLOAD_BYTES
+        value: "20971520"

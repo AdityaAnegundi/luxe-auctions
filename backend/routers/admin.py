@@ -4,13 +4,13 @@ import json
 from datetime import timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backend.auction_engine import close_lot
-from backend.audit import record_audit_log
+from backend.audit import record_audit_log, verify_audit_chain
 from backend.database import get_db, utc_now
 from backend.escrow_ledger import append_ledger_entry, ensure_opening_deposit
 from backend.increments import compute_tiered_buyers_premium
@@ -35,6 +35,7 @@ from backend.schemas import (
     AdminScheduleRequest,
     AuditLogListResponse,
     AuditLogOut,
+    AuditVerifyResponse,
     BuyersPremiumTierOut,
     EscrowInvoiceOut,
     FulfillmentUpdateRequest,
@@ -45,9 +46,12 @@ from backend.schemas import (
 from backend.security import require_roles
 from backend.serializers import primary_image_url, serialize_lot_detail
 from backend.simulator import simulator
+from backend.totp import verify_totp_code
+from backend.webhooks import schedule_webhook_event
 from backend.ws_manager import ws_manager
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+audit_root_router = APIRouter(prefix="/api/admin/audit", tags=["admin-audit"])
 
 
 def _to_utc(dt):
@@ -358,7 +362,13 @@ async def force_close_lot(
     lot_id: str,
     request: Request,
     current_user: User = Depends(require_roles("admin")),
+    mfa_code: Optional[str] = Header(default=None, alias="X-MFA-Code"),
 ) -> dict:
+    if current_user.totp_enabled and not verify_totp_code(current_user.totp_secret, mfa_code):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Step-up 6-digit MFA code (X-MFA-Code header) is required to force-close a lot.",
+        )
     result = await close_lot(
         lot_id=lot_id,
         actor_id=current_user.id,
@@ -395,7 +405,7 @@ async def list_audit_logs(
                 select(AuditLog)
                 .options(selectinload(AuditLog.actor))
                 .where(*filters)
-                .order_by(AuditLog.created_at.desc())
+                .order_by(AuditLog.chain_seq.desc(), AuditLog.created_at.desc())
                 .offset((page - 1) * page_size)
                 .limit(page_size)
             )
@@ -418,10 +428,31 @@ async def list_audit_logs(
                 entity_id=log.entity_id,
                 ip_address=log.ip_address,
                 metadata=meta,
+                chain_seq=log.chain_seq,
+                prev_hash=log.prev_hash,
+                entry_hash=log.entry_hash,
                 created_at=log.created_at,
             )
         )
     return AuditLogListResponse(items=items, total=total, page=page, page_size=page_size)
+
+
+@router.get("/audit/verify", response_model=AuditVerifyResponse)
+async def verify_audit_chain_v1(
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> AuditVerifyResponse:
+    result = await verify_audit_chain(session)
+    return AuditVerifyResponse(**result)
+
+
+@audit_root_router.get("/verify", response_model=AuditVerifyResponse)
+async def verify_audit_chain_root(
+    current_user: User = Depends(require_roles("admin")),
+    session: AsyncSession = Depends(get_db),
+) -> AuditVerifyResponse:
+    result = await verify_audit_chain(session)
+    return AuditVerifyResponse(**result)
 
 
 @router.get("/risk-alerts", response_model=List[RiskAlertOut])
@@ -498,6 +529,18 @@ async def review_risk_alert(
         metadata={"rule_code": alert.rule_code, "risk_score": alert.risk_score},
     )
     await session.commit()
+    if alert.status == "flagged":
+        schedule_webhook_event(
+            "risk.flagged",
+            {
+                "alert_id": alert.id,
+                "lot_id": alert.lot_id,
+                "rule_code": alert.rule_code,
+                "risk_score": alert.risk_score,
+                "severity": alert.severity,
+                "summary": alert.summary,
+            },
+        )
     lot_num = await session.scalar(select(Lot.lot_number).where(Lot.id == alert.lot_id))
     handle = (
         await session.scalar(select(User.paddle_handle).where(User.id == alert.bidder_id))

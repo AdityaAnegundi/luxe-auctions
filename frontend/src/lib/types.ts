@@ -13,7 +13,9 @@ export type LotStatus =
   | "rejected"
   | "upcoming"
   | "live"
-  | "closed";
+  | "closed"
+  | "passed"
+  | "sold";
 export type ReserveStatus = "met" | "not_met" | "no_reserve";
 
 export interface UserPublic {
@@ -368,6 +370,9 @@ export interface AuditLogEntry {
   entity_id: string;
   ip_address: string | null;
   metadata: Record<string, unknown>;
+  chain_seq?: number | null;
+  prev_hash?: string | null;
+  entry_hash?: string | null;
   created_at: string;
 }
 
@@ -376,6 +381,154 @@ export interface AuditLogListResponse {
   total: number;
   page: number;
   page_size: number;
+}
+
+export interface AuditVerifyResult {
+  valid: boolean;
+  total_checked: number;
+  first_broken_id: string | null;
+  latest_hash: string;
+}
+
+export interface ValuationFactor {
+  label: string;
+  impact_pct: number;
+  impact_cents: number;
+  rationale: string;
+}
+
+export interface ComparableSale {
+  id: string;
+  category: string;
+  title: string;
+  house_name: string;
+  sale_year: number;
+  hammer_price_cents: number;
+  condition_grade: string;
+  provenance_tier: string;
+  reference_code: string;
+  relevance_score: number;
+}
+
+export interface ValuationReport {
+  lot_id: string;
+  lot_number: string;
+  category: string;
+  comp_median_cents: number;
+  expected_low_cents: number;
+  expected_mid_cents: number;
+  expected_high_cents: number;
+  confidence_score: number;
+  factors: ValuationFactor[];
+  comparables: ComparableSale[];
+}
+
+export type EveningSaleCallStage =
+  | "on_the_block"
+  | "going_once"
+  | "going_twice"
+  | "fair_warning"
+  | "hammer_down"
+  | "passed";
+
+export interface EveningSaleSession {
+  id: string;
+  title: string;
+  status: "idle" | "live" | "paused" | "ended";
+  lot_queue: string[];
+  current_index: number;
+  call_stage: EveningSaleCallStage;
+  started_at: string | null;
+  updated_at: string;
+}
+
+export interface EveningSaleQueueItem {
+  id: string;
+  lot_number: string;
+  title: string;
+  maker: string;
+  status: LotStatus;
+  current_price_cents: number;
+  estimate_low_cents: number;
+  estimate_high_cents: number;
+  primary_image_url: string | null;
+  salon_wing: SalonWing;
+  is_current: boolean;
+}
+
+export interface EveningSaleStageLot {
+  id: string;
+  lot_number: string;
+  title: string;
+  subtitle: string;
+  maker: string;
+  year_label: string;
+  category: LotCategory;
+  status: LotStatus;
+  condition_grade: string;
+  vault_region: VaultRegion;
+  vault_location: string;
+  salon_wing: SalonWing;
+  estimate_low_cents: number;
+  estimate_high_cents: number;
+  starting_price_cents: number;
+  current_price_cents: number;
+  min_next_bid_cents: number;
+  bid_count: number;
+  reserve_status: ReserveStatus;
+  high_bidder_handle: string | null;
+  winner_handle?: string | null;
+  primary_image_url: string | null;
+  images: { url: string; alt_text: string }[];
+  model_variant: string;
+  model_palette: Record<string, string>;
+  annotations: SpatialAnnotation[];
+  starts_at: string | null;
+  ends_at: string | null;
+  extension_count: number;
+}
+
+export interface EveningSaleState {
+  session: EveningSaleSession | null;
+  active_lot: EveningSaleStageLot | null;
+  queue_preview: EveningSaleQueueItem[];
+  recent_events: {
+    id: string;
+    action: string;
+    entity_id: string;
+    metadata: Record<string, unknown>;
+    created_at: string;
+  }[];
+  server_now: string;
+}
+
+export type PrivateOfferStatus =
+  | "pending"
+  | "countered"
+  | "accepted"
+  | "rejected"
+  | "withdrawn";
+
+export interface PrivateOffer {
+  id: string;
+  lot_id: string;
+  lot_number: string;
+  lot_title: string;
+  lot_status: LotStatus;
+  lot_estimate_low_cents: number;
+  lot_estimate_high_cents: number;
+  lot_primary_image_url: string | null;
+  buyer_id: string;
+  buyer_handle: string;
+  buyer_name: string;
+  consignor_id: string;
+  offer_cents: number;
+  counter_cents: number | null;
+  status: PrivateOfferStatus;
+  note: string;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface WsEnvelope<T = Record<string, unknown>> {

@@ -100,7 +100,7 @@ class TelemetryStore:
             self.ws_broadcasts += 1
             self.ws_last_fanout_ms = round(duration_ms, 3)
 
-    def snapshot(self, ws_stats: Dict[str, int], active_simulators: int = 0) -> Dict[str, Any]:
+    def snapshot(self, ws_stats: Dict[str, Any], active_simulators: int = 0) -> Dict[str, Any]:
         with self._lock:
             sorted_lat = sorted(self._latencies_ms)
             total_bids = self.bids_accepted + self.bids_conflict + self.bids_insufficient_power
@@ -130,7 +130,7 @@ class TelemetryStore:
                 "recent_requests": list(self._recent_requests)[:40],
             }
 
-    def render_prometheus(self, ws_stats: Dict[str, int]) -> str:
+    def render_prometheus(self, ws_stats: Dict[str, Any]) -> str:
         snap = self.snapshot(ws_stats)
         lines = [
             "# HELP luxe_http_requests_total Total HTTP requests handled.",

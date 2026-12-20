@@ -22,6 +22,7 @@ from backend.main import create_app
 from backend.models import Lot, User
 from backend.rate_limit import rate_limiter
 from backend.security import create_access_token, hash_password
+from backend.webhooks import drain_pending_webhooks
 
 
 @pytest.fixture(autouse=True)
@@ -48,6 +49,7 @@ async def db_engine(tmp_path: Path, monkeypatch):
     await init_schema(engine)
     await rate_limiter.reset()
     yield engine
+    await drain_pending_webhooks()
     await dispose_engine()
     if db_file.exists():
         os.remove(db_file)

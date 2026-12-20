@@ -40,6 +40,8 @@ class User(Base):
     credit_limit_cents: Mapped[int] = mapped_column(BigInteger, nullable=False, default=250_000_000)
     credit_request_status: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     credit_request_cents: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    totp_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now)
 
     __table_args__ = (
@@ -153,7 +155,7 @@ class Lot(Base):
             name="ck_lots_category",
         ),
         CheckConstraint(
-            "status IN ('draft', 'pending_review', 'approved', 'rejected', 'upcoming', 'live', 'closed')",
+            "status IN ('draft', 'pending_review', 'approved', 'rejected', 'upcoming', 'live', 'closed', 'passed', 'sold')",
             name="ck_lots_status",
         ),
         CheckConstraint("starting_price_cents > 0", name="ck_lots_starting_positive"),
@@ -448,6 +450,118 @@ class RiskAlert(Base):
     )
 
 
+class WebhookEndpoint(Base):
+    """Registered outbound webhook subscriptions signed with HMAC-SHA256."""
+
+    __tablename__ = "webhook_endpoints"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    secret: Mapped[str] = mapped_column(String(128), nullable=False)
+    events_json: Mapped[str] = mapped_column(Text, nullable=False, default='["*"]')
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, index=True)
+
+
+class WebhookDelivery(Base):
+    """Immutable log of signed outbound webhook delivery attempts."""
+
+    __tablename__ = "webhook_deliveries"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    endpoint_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("webhook_endpoints.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    signature: Mapped[str] = mapped_column(String(128), nullable=False)
+    status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, index=True)
+
+
+class EveningSaleSession(Base):
+    """Stateful Live Evening Sale auctioneer session driving synchronized lot stage calls."""
+
+    __tablename__ = "evening_sale_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="LuxeAuctions Geneva Evening Sale")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="idle", index=True)
+    lot_queue_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    current_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    call_stage: Mapped[str] = mapped_column(String(24), nullable=False, default="on_the_block")
+    started_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('idle', 'live', 'paused', 'ended')",
+            name="ck_evening_sale_status",
+        ),
+        CheckConstraint(
+            "call_stage IN ('on_the_block', 'going_once', 'going_twice', 'fair_warning', 'hammer_down', 'passed')",
+            name="ck_evening_sale_call_stage",
+        ),
+    )
+
+
+class ComparableSale(Base):
+    """Historical benchmark auction results used by the explainable valuation engine."""
+
+    __tablename__ = "comparable_sales"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    house_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    sale_year: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    hammer_price_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    condition_grade: Mapped[str] = mapped_column(String(64), nullable=False)
+    provenance_tier: Mapped[str] = mapped_column(String(32), nullable=False, default="museum")
+    reference_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+    __table_args__ = (
+        CheckConstraint("hammer_price_cents > 0", name="ck_comparable_sales_price_positive"),
+    )
+
+
+class PrivateOffer(Base):
+    """Private Treaty negotiation offers on closed-unsold ('passed') lots."""
+
+    __tablename__ = "private_offers"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    lot_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("lots.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    buyer_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    offer_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    counter_cents: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", index=True)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    expires_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, onupdate=utc_now)
+
+    lot: Mapped[Lot] = relationship("Lot")
+    buyer: Mapped[User] = relationship("User", foreign_keys=[buyer_id])
+
+    __table_args__ = (
+        CheckConstraint("offer_cents > 0", name="ck_private_offers_amount_positive"),
+        CheckConstraint(
+            "status IN ('pending', 'countered', 'accepted', 'rejected', 'withdrawn')",
+            name="ck_private_offers_status",
+        ),
+        Index("ix_private_offers_lot_status", "lot_id", "status"),
+    )
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
 
@@ -460,6 +574,9 @@ class AuditLog(Base):
     entity_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     metadata_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    chain_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1, index=True)
+    prev_hash: Mapped[str] = mapped_column(String(64), nullable=False, default=("0" * 64))
+    entry_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=utc_now, index=True)
 
     actor: Mapped[Optional[User]] = relationship("User")

@@ -1,4 +1,5 @@
 import {
+  Crosshair,
   Layers,
   Pause,
   Play,
@@ -16,11 +17,14 @@ interface VitrineHudProps {
   explode: boolean;
   labels: boolean;
   autoRotate: boolean;
+  canAuthor?: boolean;
+  authorMode?: boolean;
   onToggleXray: () => void;
   onToggleExplode: () => void;
   onToggleLabels: () => void;
   onToggleAutoRotate: () => void;
   onResetCamera: () => void;
+  onToggleAuthor?: () => void;
 }
 
 export function VitrineHud({
@@ -28,11 +32,14 @@ export function VitrineHud({
   explode,
   labels,
   autoRotate,
+  canAuthor = false,
+  authorMode = false,
   onToggleXray,
   onToggleExplode,
   onToggleLabels,
   onToggleAutoRotate,
   onResetCamera,
+  onToggleAuthor,
 }: VitrineHudProps) {
   const { muted, toggleMute } = useAudio();
 
@@ -86,6 +93,22 @@ export function VitrineHud({
         <Tag className="w-3.5 h-3.5" />
         <span>Labels</span>
       </button>
+
+      {canAuthor && onToggleAuthor && (
+        <button
+          type="button"
+          onClick={() => {
+            audioEngine.unlock();
+            audioEngine.click();
+            onToggleAuthor();
+          }}
+          className={btnClass(authorMode)}
+          title="Click 3D mesh surface to place callout pins"
+        >
+          <Crosshair className="w-3.5 h-3.5" />
+          <span>Author Pins</span>
+        </button>
+      )}
 
       <span className="h-4 w-px bg-[var(--border-subtle)] mx-1 hidden sm:block" />
 

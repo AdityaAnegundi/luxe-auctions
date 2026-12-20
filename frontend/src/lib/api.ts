@@ -1,6 +1,46 @@
 import type { TokenResponse } from "./types";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/+$/, "");
+const WS_BASE = (import.meta.env.VITE_WS_BASE_URL || "").replace(/\/+$/, "");
+
+export function resolveApiUrl(path: string, apiBase = API_BASE): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  const cleanBase = apiBase.replace(/\/+$/, "");
+  return cleanBase ? `${cleanBase}${normalized}` : normalized;
+}
+
+export function resolveWsUrl(
+  path: string,
+  options: {
+    wsBase?: string;
+    apiBase?: string;
+    protocol?: string;
+    host?: string;
+  } = {},
+): string {
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  const cleanWs = (options.wsBase ?? WS_BASE).replace(/\/+$/, "");
+  if (cleanWs) {
+    const wsRoot = cleanWs.replace(/^http(s?):\/\//i, (_, s) => (s ? "wss://" : "ws://"));
+    return `${wsRoot}${normalized}`;
+  }
+  const cleanApi = (options.apiBase ?? API_BASE).replace(/\/+$/, "");
+  if (cleanApi) {
+    const wsRoot = cleanApi.replace(/^http(s?):\/\//i, (_, s) => (s ? "wss://" : "ws://"));
+    return `${wsRoot}${normalized}`;
+  }
+  const protocol =
+    options.protocol ?? (typeof window !== "undefined" ? window.location.protocol : "http:");
+  const host =
+    options.host ?? (typeof window !== "undefined" ? window.location.host : "localhost:5173");
+  const proto = protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${host}${normalized}`;
+}
+
+export function buildApiUrl(path: string): string {
+  return resolveApiUrl(path, API_BASE);
+}
 
 export class ApiError extends Error {
   status: number;
@@ -35,7 +75,7 @@ export async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     try {
-      const resp = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+      const resp = await fetch(buildApiUrl("/api/v1/auth/refresh"), {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -69,7 +109,7 @@ export async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const resp = await fetch(`${API_BASE}${path}`, {
+  const resp = await fetch(buildApiUrl(path), {
     ...options,
     headers,
     credentials: "include",
@@ -105,10 +145,5 @@ export async function apiRequest<T>(
 }
 
 export function buildWsUrl(path: string): string {
-  if (API_BASE) {
-    const wsBase = API_BASE.replace(/^http/, "ws");
-    return `${wsBase}${path}`;
-  }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}${path}`;
+  return resolveWsUrl(path, { wsBase: WS_BASE, apiBase: API_BASE });
 }

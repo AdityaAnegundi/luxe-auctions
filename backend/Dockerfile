@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir -r backend/requirements.txt asyncpg>=0.29,<1.0 re
 
 COPY backend ./backend
 
-RUN mkdir -p /app/backend/static/images/uploads
+RUN mkdir -p /app/backend/static/images/uploads /app/backend/static/models
 
 EXPOSE 8000
 

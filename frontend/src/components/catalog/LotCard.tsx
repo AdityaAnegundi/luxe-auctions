@@ -1,7 +1,9 @@
 import { Link } from "react-router-dom";
-import { Box, Heart, MapPin } from "lucide-react";
+import { Box, Check, Heart, MapPin, Plus } from "lucide-react";
 import type { LotSummary } from "../../lib/types";
-import { categoryLabel, formatCountdown, formatEstimateRange, formatUsd } from "../../lib/format";
+import { categoryLabel, formatCountdown } from "../../lib/format";
+import { useCompare } from "../../context/CompareContext";
+import { useCurrency } from "../../context/CurrencyContext";
 import { useCountdown } from "../../hooks/useCountdown";
 import { StatusPill, ReserveBadge } from "./StatusPill";
 import { audioEngine } from "../../lib/audioEngine";
@@ -15,6 +17,9 @@ interface LotCardProps {
 export function LotCard({ lot, serverOffsetMs, onToggleWatch }: LotCardProps) {
   const targetIso = lot.status === "upcoming" ? lot.starts_at : lot.ends_at;
   const remaining = useCountdown(targetIso, serverOffsetMs, 1000);
+  const { formatMoney, formatRange } = useCurrency();
+  const { isComparing, toggleCompare } = useCompare();
+  const compared = isComparing(lot.id);
   const priceCents = lot.bid_count > 0 ? lot.current_price_cents : lot.starting_price_cents;
   const isUrgent = lot.status === "live" && remaining > 0 && remaining <= 180_000;
 
@@ -45,24 +50,42 @@ export function LotCard({ lot, serverOffsetMs, onToggleWatch }: LotCardProps) {
           </span>
         </div>
 
-        {onToggleWatch && (
+        <div className="absolute top-3 right-3 flex items-center gap-1.5">
           <button
             type="button"
             onClick={(e) => {
               e.preventDefault();
-              audioEngine.click();
-              onToggleWatch(lot.id);
+              toggleCompare(lot);
             }}
-            className={`absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
-              lot.is_watched
-                ? "bg-bordeaux-rich border-champagne/60 text-champagne"
+            className={`w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
+              compared
+                ? "bg-[var(--accent-gold)] border-[var(--accent-gold)] text-[#141416]"
                 : "bg-black/45 border-white/15 text-alabaster hover:border-champagne/60"
             }`}
-            title={lot.is_watched ? "Remove from watchlist" : "Save to watchlist"}
+            title={compared ? "Remove from side-by-side comparison" : "Add to side-by-side comparison"}
           >
-            <Heart className={`w-3.5 h-3.5 ${lot.is_watched ? "fill-champagne" : ""}`} />
+            {compared ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
           </button>
-        )}
+
+          {onToggleWatch && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                audioEngine.click();
+                onToggleWatch(lot.id);
+              }}
+              className={`w-8 h-8 rounded-full flex items-center justify-center backdrop-blur-md border transition-colors ${
+                lot.is_watched
+                  ? "bg-bordeaux-rich border-champagne/60 text-champagne"
+                  : "bg-black/45 border-white/15 text-alabaster hover:border-champagne/60"
+              }`}
+              title={lot.is_watched ? "Remove from watchlist" : "Save to watchlist"}
+            >
+              <Heart className={`w-3.5 h-3.5 ${lot.is_watched ? "fill-champagne" : ""}`} />
+            </button>
+          )}
+        </div>
 
         {/* Timer Overlay */}
         {(lot.status === "live" || lot.status === "upcoming") && (
@@ -115,13 +138,13 @@ export function LotCard({ lot, serverOffsetMs, onToggleWatch }: LotCardProps) {
                   : "Opening Bid"}
             </div>
             <div className="font-mono text-lg font-medium tabular-nums text-[var(--text-primary)] mt-0.5">
-              {formatUsd(priceCents)}
+              {formatMoney(priceCents)}
             </div>
           </div>
           <div className="text-right">
             <ReserveBadge status={lot.reserve_status} />
             <div className="text-[10px] text-[var(--text-muted)] mt-0.5 font-mono">
-              Est. {formatEstimateRange(lot.estimate_low_cents, lot.estimate_high_cents)}
+              Est. {formatRange(lot.estimate_low_cents, lot.estimate_high_cents)}
             </div>
           </div>
         </div>

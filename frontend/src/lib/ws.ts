@@ -1,6 +1,8 @@
 import { buildWsUrl } from "./api";
 import type { WsEnvelope } from "./types";
 
+export { buildWsUrl };
+
 export type WsStatus = "connecting" | "connected" | "reconnecting" | "disconnected";
 
 interface ResilientSocketOptions {
@@ -11,7 +13,8 @@ interface ResilientSocketOptions {
 
 /**
  * WebSocket wrapper with exponential backoff, jitter, heartbeat pings,
- * and clean disposal on React unmount.
+ * split-origin VITE_WS_BASE_URL / VITE_API_BASE_URL routing (wss:// in production
+ * with automatic same-origin dev fallback), and clean disposal on unmount.
  */
 export class ResilientSocket {
   private path: string;

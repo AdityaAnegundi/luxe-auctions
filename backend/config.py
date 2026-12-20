@@ -13,6 +13,7 @@ DEFAULT_SQLITE_PATH = BACKEND_DIR / "luxe_auctions.db"
 STATIC_DIR = BACKEND_DIR / "static"
 IMAGES_DIR = STATIC_DIR / "images"
 UPLOADS_DIR = IMAGES_DIR / "uploads"
+MODELS_DIR = STATIC_DIR / "models"
 
 _DEV_JWT_PLACEHOLDER = "dev-only-change-me-in-production-luxe-auctions-32bytes-min"
 
@@ -58,6 +59,7 @@ class Settings(BaseSettings):
 
     # Upload limits
     max_upload_bytes: int = 5 * 1024 * 1024  # 5 MB
+    max_glb_upload_bytes: int = 20 * 1024 * 1024  # 20 MB
 
     @field_validator("database_url")
     @classmethod

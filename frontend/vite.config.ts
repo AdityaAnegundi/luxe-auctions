@@ -31,5 +31,16 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: true,
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom", "react-router-dom"],
+          "three-core": ["three"],
+          "r3f-vendor": ["@react-three/fiber", "@react-three/drei"],
+          "ui-vendor": ["lucide-react", "qrcode"],
+        },
+      },
+    },
   },
 });
