@@ -2,6 +2,14 @@
 
 All notable changes to **LuxeAuctions** are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] — 2026-12-20
+
+### Changed & Fixed
+- **Daylight Museum UI Overhaul:** Transitioned the saleroom to a warm travertine & Tadao Ando poured-concrete daylight aesthetic across the Architectural Niche Catalog (`/`), Salon Floorplan (`/salon`), Evening Sale Stage (`/evening-sale`), and Lot Detail Monolith (`/lots/:id`), with honest `Enter 3D Vitrine` / `Inspect Lot` / `Submit Private Offer` CTAs and `3D` indicators gated on `lot.model_url`.
+- **Collapsed Spatial Callout Pins & Studio PBR Lighting:** Replaced cluttered always-open labels with compact numbered brushed-bronze pins (`01`–`12`) that expand cleanly on hover/click, paired with procedural concrete formwork, travertine plinths, diagonal skylight shafts, and studio softbox `<Lightformer>` reflections.
+- **In-Place 3D ↔ 3× Loupe Hero Toggle & Visible GLB Errors:** Defaulted lots with `.glb` models to `GlassVitrineCanvas`, enabled `[ 3× LOUPE ]` to toggle in-place between 2D `MuseumStudioStage` macro loupe and 3D WebGL (with `[ 3D ORBIT ]` returning to 3D), and added visible `console.error` + alert notices with `Retry 3D` in `VitrineErrorBoundary` and `GlassVitrineCanvas`.
+- **`.glb` Binary MIME Fix:** Registered `mimetypes.add_type("model/gltf-binary", ".glb")` in `backend/main.py` before mounting `/static` so `/static/models/*.glb` assets consistently serve as `model/gltf-binary` on Windows.
+
 ## [2.0.0] — 2026-12-20
 
 ### Added

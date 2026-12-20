@@ -14,6 +14,20 @@ Production-grade, full-stack online luxury auction house for **fine watches**, *
 
 ---
 
+## Daylight Museum Showcase
+
+| Architectural Niche Catalog (`/`) | Tadao Ando 3D Monolith Stage (`/lots/:id`) |
+| --- | --- |
+| ![Architectural Niche Catalog](docs/screenshots/catalog-niche-grid.png) | ![Tadao Ando 3D Monolith Stage](docs/screenshots/lot-ando-3d-vitrine.png) |
+| *Warm travertine recessed wall niches with live bid standings and honest `3D` / `INSPECT LOT` indicators.* | *Lot 01 Patek Philippe `.glb` rendered on the Tadao Ando concrete & travertine monolith plinth with studio PBR lighting, numbered bronze callouts, and `[ 3D ORBIT ]` / `[ 3× LOUPE ]` hero toggle.* |
+
+| Live Evening Sale Stage (`/evening-sale`) | Salon Floorplan Blueprint (`/salon`) |
+| --- | --- |
+| ![Live Evening Sale Stage](docs/screenshots/evening-sale-stage.png) | ![Salon Floorplan Blueprint](docs/screenshots/salon-floorplan-map.png) |
+| *Synchronized Geneva auctioneer rostrum with live stage calls, floor log, and paddle bidding.* | *Interactive 4-wing architectural salon blueprint with live, upcoming, and settled lot pins.* |
+
+---
+
 ## System Architecture & Bid-Lock Sequence
 
 ```mermaid
@@ -162,7 +176,7 @@ npm test
 npm run build
 ```
 
-With both local servers running (`.\start.bat`), you can also run the headless Microsoft Edge E2E smoke suite or capture `1440×900` showcase PNGs into `docs/media/`:
+With both local servers running (`.\start.bat`), you can also run the headless Microsoft Edge E2E smoke suite or capture `1440×900` showcase PNGs into `docs/screenshots/`:
 ```powershell
 node frontend\scripts\e2e_smoke.mjs
 node frontend\scripts\capture_showcase.mjs
